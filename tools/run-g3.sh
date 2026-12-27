@@ -78,7 +78,9 @@ for mark in "ipc: endpoints created; ipc tasks started" \
             "ipc A: got pong" "ipc B: got ping" "ipc B: replied pong" \
             "ipc A: invalid handle ok" "ipc A: invalid length ok" \
             "ipc A: timeout ok" "ipc A: peer closed ok" \
-            "ipc A: handle dup/close ok" "ipc B: got ep2 message" \
+            "ipc A: handle dup/close ok" "ipc A: bad pointer ok" \
+            "ipc A: permission denied ok" "ipc A: rights enlarge denied ok" \
+            "ipc A: double close ok" "ipc B: got ep2 message" \
             "ipc A: exit" "ipc B: exit" \
             "all ipc tasks exited" "g3 ok"; do
     if grep -qF "$mark" "$LOG"; then

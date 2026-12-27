@@ -21,6 +21,7 @@ mod syscall;
 mod task;
 mod timer;
 mod trap;
+mod uart_irq;
 
 use core::arch::global_asm;
 
@@ -97,7 +98,7 @@ fn current_el() -> u64 {
 #[no_mangle]
 pub extern "C" fn kernel_main() -> ! {
     console::write_line("hello world");
-    console::write_line("plainkernel: arm64 G2 (tasks, scheduler, user mode)");
+    console::write_line("plainkernel: arm64 G4 (serial service, irq forwarding)");
     console::write_bytes(b"boot exception level: ");
     console::write_u64(current_el());
     console::write_bytes(b"\n");
@@ -161,6 +162,42 @@ static USER_IPC_A: &[u8] =
 /// G3 用户程序 B（IPC 测试）。
 static USER_IPC_B: &[u8] =
     include_bytes!("../../target/aarch64-unknown-none/release/user-ipc-b");
+
+/// G4 串口服务（seriald）。
+static USER_SERIALD: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-seriald");
+/// G4 串口客户端（测试程序）。
+static USER_SERIAL_CLIENT: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-serial-client");
+
+/// G4 阶段：把 UART 设备页映射给 seriald、建端点、启动 seriald 和客户端。
+pub fn start_g4_phase() -> bool {
+    use crate::mm::pagetable;
+    use task::HandleKind;
+
+    let ep = match ipc::create_endpoint() {
+        Some(e) => e,
+        None => return false,
+    };
+
+    let s = task::create_user_task(USER_SERIALD, "seriald");
+    task::handle_install(s, 1, HandleKind::Endpoint, ep, task::RIGHTS_ALL);
+    pagetable::map_user_page(
+        task::task_at(s).l0,
+        pagetable::USER_DEVICE_BASE,
+        console::UART0_BASE,
+        pagetable::PAGE_USER_DEVICE,
+    );
+
+    let c = task::create_user_task(USER_SERIAL_CLIENT, "serial-client");
+    task::handle_install(c, 1, HandleKind::Endpoint, ep, task::RIGHTS_ALL);
+
+    // 打开 UART 的 GIC 中断线（seriald 会用 irq_wait 等它）
+    gic::enable_spi(gic::UART_IRQ);
+
+    console::write_line("g4: seriald and client started");
+    true
+}
 
 /// G3 阶段：建三个端点、建两个 IPC 测试任务，并把句柄装进它们的句柄表。
 /// 由 `task::finish()` 在 G2 阶段结束后调用。

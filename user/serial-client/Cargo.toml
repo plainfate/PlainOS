@@ -1,0 +1,12 @@
+[package]
+name = "user-serial-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "user-serial-client"
+path = "src/main.rs"
+
+[dependencies]
+libuser = { path = "../../libuser" }

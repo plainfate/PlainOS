@@ -30,6 +30,8 @@ pub const USER_BASE: usize = 0x0000_0080_0000_0000;
 pub const USER_SPACE_SIZE: usize = 0x4000_0000;
 /// 用户栈顶（在用户地址空间内，离 USER_BASE 256 MiB 处）。
 pub const USER_STACK_TOP: usize = USER_BASE + 0x1000_0000;
+/// G4：串口设备页在用户地址空间里的位置（USER_BASE + 512 MiB）。
+pub const USER_DEVICE_BASE: usize = USER_BASE + 0x2000_0000;
 
 /// 用户可读写（EL0 可访问）。
 const AP_USER_RW: u64 = 1 << 6;
@@ -42,6 +44,8 @@ pub const PAGE_USER_RX: u64 = AF | SH_INNER | ATTR_NORMAL | AP_USER_RO | PXN;
 pub const PAGE_USER_RW: u64 = AF | SH_INNER | ATTR_NORMAL | AP_USER_RW | PXN | UXN;
 /// 用户只读页：EL0 只读、不可执行。
 pub const PAGE_USER_RO: u64 = AF | SH_INNER | ATTR_NORMAL | AP_USER_RO | PXN | UXN;
+/// 用户设备页（G4）：Device-nGnRnE、EL0 可读写、不可执行。
+pub const PAGE_USER_DEVICE: u64 = AF | SH_INNER | ATTR_DEVICE | AP_USER_RW | PXN | UXN;
 
 /// bits[1:0] = 0b11：L0–L2 是“表描述符”，L3 是“页描述符”。
 const DESC_TABLE_OR_PAGE: u64 = 3;
@@ -218,7 +222,8 @@ pub fn page_fault_test() {
     unsafe {
         core::arch::asm!(
             "adr x1, 2f",
-            "adr x2, {recovery}",
+            "adrp x2, {recovery}",
+            "add x2, x2, :lo12:{recovery}",
             "str x1, [x2]",
             "mov x0, #0",
             "ldr x0, [x0]",
@@ -251,7 +256,8 @@ pub fn write_protect_test() {
     unsafe {
         core::arch::asm!(
             "adr x1, 2f",
-            "adr x2, {recovery}",
+            "adrp x2, {recovery}",
+            "add x2, x2, :lo12:{recovery}",
             "str x1, [x2]",
             "mov x0, #0",
             "str x0, [x3]",
@@ -337,22 +343,36 @@ pub fn alloc_user_page() -> usize {
     pa
 }
 
-/// 某一个用户虚拟页是否已映射（遍历 L0→L3 看末级是不是有效页描述符）。
-pub fn user_page_mapped(l0: usize, va: usize) -> bool {
+/// 取用户虚拟页的末级描述符（没映射返回 None）。
+fn leaf_entry(l0: usize, va: usize) -> Option<u64> {
     let i0 = (va >> 39) & 0x1ff;
     if i0 == 0 {
-        return false;
+        return None;
     }
     let mut table = l0;
     for shift in [39usize, 30, 21] {
         let e = read_entry(table, (va >> shift) & 0x1ff);
         if (e & 3) != DESC_TABLE_OR_PAGE {
-            return false;
+            return None;
         }
         table = (e & 0x0000_FFFF_FFFF_F000) as usize;
     }
     let e = read_entry(table, (va >> 12) & 0x1ff);
-    (e & 3) == DESC_TABLE_OR_PAGE && (e & 1) != 0
+    if (e & 3) == DESC_TABLE_OR_PAGE && (e & 1) != 0 {
+        Some(e)
+    } else {
+        None
+    }
+}
+
+/// 某一个用户虚拟页是否已映射（遍历 L0→L3 看末级是不是有效页描述符）。
+pub fn user_page_mapped(l0: usize, va: usize) -> bool {
+    leaf_entry(l0, va).is_some()
+}
+
+/// 某一个用户虚拟页是否可写（末级 AP[2:1] = 01 → EL0/EL1 可写）。
+pub fn user_page_writable(l0: usize, va: usize) -> bool {
+    leaf_entry(l0, va).is_some_and(|e| ((e >> 6) & 3) == 1)
 }
 
 /// 确认 [ptr, ptr+len) 的每一页都已映射在用户区（G2 审查后加的校验，
@@ -368,6 +388,25 @@ pub fn user_range_mapped(l0: usize, ptr: usize, len: usize) -> bool {
     let mut va = ptr & !0xfff;
     while va < end {
         if !user_page_mapped(l0, va) {
+            return false;
+        }
+        va += PAGE_SIZE;
+    }
+    true
+}
+
+/// 确认 [ptr, ptr+len) 每一页都已映射并且可写（G3 审查：防止向只读页写导致内核数据异常）。
+pub fn user_range_writable(l0: usize, ptr: usize, len: usize) -> bool {
+    if !user_range_ok(ptr, len) {
+        return false;
+    }
+    if len == 0 {
+        return true;
+    }
+    let end = ptr + len;
+    let mut va = ptr & !0xfff;
+    while va < end {
+        if !user_page_writable(l0, va) {
             return false;
         }
         va += PAGE_SIZE;

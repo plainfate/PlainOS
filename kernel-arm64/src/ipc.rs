@@ -26,6 +26,7 @@ pub const E_OUT_OF_MEMORY: u64 = 4;
 pub const E_MESSAGE_TOO_LARGE: u64 = 5;
 pub const E_TIMED_OUT: u64 = 6;
 pub const E_PEER_CLOSED: u64 = 7;
+pub const E_WOULD_BLOCK: u64 = 8;
 pub const E_NOT_SUPPORTED: u64 = 9;
 
 #[derive(Clone, Copy)]
@@ -76,6 +77,11 @@ pub fn create_endpoint() -> Option<usize> {
     None
 }
 
+/// 回滚：把刚创建、还没交给任何句柄的端点槽放回去。
+fn release_endpoint(ep: usize) {
+    eps()[ep] = EMPTY_ENDPOINT;
+}
+
 fn ret_ok(frame: &mut TrapFrame, value: u64) {
     frame.regs[0] = value;
     frame.regs[1] = 0;
@@ -88,9 +94,11 @@ fn ret_err(frame: &mut TrapFrame, err: u64) {
 
 fn wake(slot: usize, err: u64) {
     let t = task::task_at(slot);
-    t.state = TaskState::Ready;
-    t.pending_result = Some((u64::MAX, err));
-    t.ipc_deadline = 0;
+    if t.state == TaskState::Blocked {
+        t.state = TaskState::Ready;
+        t.pending_result = Some((u64::MAX, err));
+        t.ipc_deadline = 0;
+    }
 }
 
 fn copy_from_user(ptr: usize, dst: &mut [u8], len: usize) {
@@ -110,6 +118,8 @@ fn copy_to_user(src: &[u8], ptr: usize, len: usize) {
 /// 8 endpoint_create() → 新端点的句柄。
 pub fn sys_endpoint_create(frame: &mut TrapFrame) -> bool {
     let cur = task::current_slot();
+    let rights = frame.regs[0] as u32;
+    let rights = if rights == 0 { task::RIGHTS_ALL } else { rights };
     let ep = match create_endpoint() {
         Some(e) => e,
         None => {
@@ -120,11 +130,12 @@ pub fn sys_endpoint_create(frame: &mut TrapFrame) -> bool {
     let h = match task::handle_alloc(cur) {
         Some(h) => h,
         None => {
+            release_endpoint(ep);
             ret_err(frame, E_OUT_OF_MEMORY);
             return false;
         }
     };
-    task::handle_install(cur, h, HandleKind::Endpoint, ep, task::RIGHTS_ALL);
+    task::handle_install(cur, h, HandleKind::Endpoint, ep, rights);
     ret_ok(frame, h as u64);
     false
 }
@@ -141,7 +152,12 @@ pub fn sys_handle_duplicate(frame: &mut TrapFrame) -> bool {
             return false;
         }
     };
-    let new_rights = if rights == 0 { e.rights } else { rights & e.rights };
+    if rights != 0 && (rights & !e.rights) != 0 {
+        // 不能放大权限（24.1：复制时请求更大权限 → PermissionDenied）
+        ret_err(frame, E_PERMISSION_DENIED);
+        return false;
+    }
+    let new_rights = if rights == 0 { e.rights } else { rights };
     if new_rights == 0 {
         ret_err(frame, E_PERMISSION_DENIED);
         return false;
@@ -192,16 +208,34 @@ pub fn sys_ipc_call(frame: &mut TrapFrame) -> bool {
             return false;
         }
     };
+    if h.rights & task::RIGHTS_SEND == 0 {
+        ret_err(frame, E_PERMISSION_DENIED);
+        return false;
+    }
     if send_len > MAX_MSG || recv_cap > MAX_MSG {
         ret_err(frame, E_MESSAGE_TOO_LARGE);
         return false;
     }
     let l0 = task::task_at(cur).l0;
     if !pagetable::user_range_mapped(l0, send_ptr, send_len)
-        || !pagetable::user_range_mapped(l0, recv_ptr, recv_cap)
+        || !pagetable::user_range_writable(l0, recv_ptr, recv_cap)
     {
         ret_err(frame, E_INVALID_ARGUMENT);
         return false;
+    }
+
+    // G3 单槽模型：槽位已被占用时显式拒绝，不覆盖还活着的等待者（G3 审查阻塞问题 3）
+    {
+        let ep = &eps()[h.obj];
+        let t = task::task_at(cur);
+        if ep.pending_call != NONE || ep.caller != NONE || t.ipc_reply_to != NONE {
+            ret_err(frame, E_WOULD_BLOCK);
+            return false;
+        }
+        if ep.receiver != NONE && task::task_at(ep.receiver).ipc_reply_to != NONE {
+            ret_err(frame, E_WOULD_BLOCK);
+            return false;
+        }
     }
 
     {
@@ -213,7 +247,7 @@ pub fn sys_ipc_call(frame: &mut TrapFrame) -> bool {
         t.ipc_deadline = if timeout == 0 {
             0
         } else {
-            crate::timer::ticks() + timeout
+            crate::timer::ticks().saturating_add(timeout)
         };
         t.state = TaskState::Blocked;
     }
@@ -258,34 +292,51 @@ pub fn sys_ipc_receive(frame: &mut TrapFrame) -> bool {
             return false;
         }
     };
+    if h.rights & task::RIGHTS_RECV == 0 {
+        ret_err(frame, E_PERMISSION_DENIED);
+        return false;
+    }
     if buf_cap > MAX_MSG {
         ret_err(frame, E_MESSAGE_TOO_LARGE);
         return false;
     }
     let l0 = task::task_at(cur).l0;
-    if !pagetable::user_range_mapped(l0, buf_ptr, buf_cap) {
+    if !pagetable::user_range_writable(l0, buf_ptr, buf_cap) {
         ret_err(frame, E_INVALID_ARGUMENT);
+        return false;
+    }
+    if task::task_at(cur).ipc_reply_to != NONE {
+        // 上一条消息还没回复：不能再收新消息
+        ret_err(frame, E_WOULD_BLOCK);
         return false;
     }
 
     let ep = &mut eps()[h.obj];
     let caller = ep.pending_call;
     if caller != NONE {
+        if ep.caller != NONE {
+            ret_err(frame, E_WOULD_BLOCK);
+            return false;
+        }
         // 已有调用者在等接收者：立刻交付，返回消息长度
         ep.pending_call = NONE;
         ep.caller = caller;
         let len = task::task_at(caller).ipc_send_len;
-        {
-            let c = task::task_at(caller);
-            copy_to_user(&c.ipc_send[..len], buf_ptr, len);
-        }
+        // G3 审查阻塞问题 1：只拷 min(发送长度, 接收方容量)，不能越界写用户缓冲区
+        let n = core::cmp::min(len, buf_cap);
+        let c = task::task_at(caller);
+        copy_to_user(&c.ipc_send[..n], buf_ptr, n);
         {
             let t = task::task_at(cur);
             t.ipc_reply_to = caller;
         }
-        ret_ok(frame, len as u64);
+        ret_ok(frame, n as u64);
         false
     } else {
+        if ep.receiver != NONE {
+            ret_err(frame, E_WOULD_BLOCK);
+            return false;
+        }
         // 没有调用者：阻塞等消息
         ep.receiver = cur;
         let t = task::task_at(cur);
@@ -294,7 +345,7 @@ pub fn sys_ipc_receive(frame: &mut TrapFrame) -> bool {
         t.ipc_deadline = if timeout == 0 {
             0
         } else {
-            crate::timer::ticks() + timeout
+            crate::timer::ticks().saturating_add(timeout)
         };
         t.state = TaskState::Blocked;
         true
@@ -323,9 +374,16 @@ pub fn sys_ipc_reply(frame: &mut TrapFrame) -> bool {
     }
 
     let caller = task::task_at(target);
+    if caller.state != TaskState::Blocked {
+        // 调用者已经超时/退出：迟到的回复不再投递
+        t.ipc_reply_to = NONE;
+        ret_err(frame, E_PEER_CLOSED);
+        return false;
+    }
     copy_from_user(ptr, &mut caller.ipc_reply_buf[..len], len);
     caller.ipc_reply_len = len;
     caller.ipc_reply_ready = true;
+    caller.ipc_inbox_ready = false;
     caller.pending_result = None;
     caller.state = TaskState::Ready;
     caller.ipc_deadline = 0;
@@ -374,6 +432,9 @@ pub fn on_tick(now: u64) {
             t.state = TaskState::Ready;
             t.pending_result = Some((u64::MAX, E_TIMED_OUT));
             t.ipc_deadline = 0;
+            t.ipc_reply_ready = false;
+            t.ipc_inbox_ready = false;
+            t.ipc_reply_to = NONE;
         }
     }
 }

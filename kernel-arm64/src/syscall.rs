@@ -53,6 +53,8 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
         9 => ipc::sys_ipc_call(frame),
         10 => ipc::sys_ipc_receive(frame),
         11 => ipc::sys_ipc_reply(frame),
+        13 => crate::uart_irq::sys_irq_wait(frame),
+        14 => crate::uart_irq::sys_irq_ack(frame),
         _ => {
             frame.regs[0] = u64::MAX;
             frame.regs[1] = ipc::E_NOT_SUPPORTED;

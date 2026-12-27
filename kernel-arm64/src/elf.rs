@@ -104,11 +104,21 @@ pub fn load(l0: usize, data: &[u8]) -> Result<usize, ElfError> {
         if p_offset.checked_add(p_filesz).map_or(true, |e| e > data.len()) {
             return Err(ElfError::BadProgramHeaders);
         }
+        if p_filesz > p_memsz {
+            return Err(ElfError::BadProgramHeaders);
+        }
+        if p_vaddr < pagetable::USER_BASE
+            || p_vaddr
+                .checked_add(p_memsz)
+                .map_or(true, |e| e > pagetable::USER_BASE + pagetable::USER_SPACE_SIZE)
+        {
+            return Err(ElfError::BadProgramHeaders);
+        }
         let seg_end = match p_vaddr.checked_add(p_memsz) {
             Some(e) => e,
             None => return Err(ElfError::BadProgramHeaders),
         };
-        if entry >= p_vaddr && entry < seg_end {
+        if (p_flags & PF_X != 0) && entry >= p_vaddr && entry < seg_end {
             entry_ok = true;
         }
 

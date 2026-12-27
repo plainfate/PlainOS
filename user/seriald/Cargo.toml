@@ -1,0 +1,12 @@
+[package]
+name = "user-seriald"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "user-seriald"
+path = "src/main.rs"
+
+[dependencies]
+libuser = { path = "../../libuser" }

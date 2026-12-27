@@ -5,7 +5,7 @@
 - 文档：`docs/DEVELOPMENT.md` v0.3（已按新方向重写）；决策记录：`docs/DECISIONS.md`
 - 上次更新日期：2026-12-27
 - 项目名：plainkernel
-- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0、G1、G2、G3（同步 IPC 与能力）已完成并通过验收**，下一步是 **G4：用户态串口服务与中断**
+- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G4（G4：用户态串口服务与中断）已完成并通过验收**，下一步是 **G5：内存文件系统**
 - 旧路线（RISC-V）M0、M1 已完成，保留为历史（见下）；旧 M2–M8 排期作废
 - 交接文档：`docs/HANDOFF.md`
 - **新目标（2026-12-27 晚，用户确认）**：连续自动推进 G2–G12（去掉 x86_64 移植和图形界面，**做多核 SMP**），全部功能完成后做**第一个发行镜像 PlainOS v0.01**（arm64）。用户授权：每个里程碑做完直接汇报、**不用等确认**；验收用日志+命令，争取画面演示；遇到拿不准的可以再问（已问完两轮）。
@@ -100,6 +100,25 @@
 - [x] QEMU 验收：`sh /mnt/d/plain/tools/run-g3.sh` → **通过**，QEMU 退出码 0，日志 `logs/g3-qemu.log`、`logs/g3-run.log`
 - [x] 输出要点：`ipc B: got ping` → `ipc B: replied pong` → `ipc A: got pong` → `ipc A: invalid handle ok` → `ipc A: invalid length ok` → `ipc A: timeout ok` → `ipc B: got ep2 message` → `ipc B: exit` → `ipc A: peer closed ok` → `ipc A: handle dup/close ok` → `g3 context switches: 18` → `g3 ok`
 - 备注：G2 的 hello 演示在 G3 流程里仍然跑（阶段 0），所以 `run-g3.sh` 同时校验 G1/G2 标记不回归；G3 阶段结束后才打印 `g3 ok`
+- [x] G3 独立只读审查（子智能体 `g3-reviewer`，模型 kimi-k3.2-flash）：发现 3 条阻塞问题，已全部修复：
+  1. `ipc_receive` 立即交付路径没按 `buf_cap` 截断 → 改为 `min(发送长度, buf_cap)` 并返回实际拷贝数（防越界写用户内存/打挂内核）
+  2. 权限位没生效、`handle_duplicate` 不拒绝放大权限 → 实现 RIGHTS_SEND/RECV/MANAGE 位；`ipc_call` 查 SEND、`ipc_receive` 查 RECV、`handle_duplicate` 请求超出原权限返回 PermissionDenied(3)；补 3 条用户测试
+  3. 端点单槽 `receiver`/`pending_call`/`ipc_reply_to` 被静默覆盖 → 占用时返回 WouldBlock(8)，`ipc_reply` 只回复仍 Blocked 的调用者，`on_tick` 清残留标志
+  - 另修：`user_range_writable`（写目标必须可写）、deadline 用 saturating_add、`finish()` 阶段启动失败直接 exit_failure(1)、进入 G3/G4 前重置 SWITCHES、ELF 校验 `p_filesz<=p_memsz`、vaddr 在用户区、entry 必须在可执行段、banner 更新
+  - 已知限制（记入）：端点和句柄无引用计数回收（关闭不释放对象槽）；任务退出不回收地址空间页帧；多等待者场景用 WouldBlock 拒绝而不是排队
+  - 重新验收：`run-g3.sh` 通过（新增 bad pointer / permission denied / rights enlarge denied / double close 4 个标记），日志已更新
+
+### G4：用户态串口服务与中断（通过，2026-12-27）
+
+- [x] 内核把 UART 设备页（0x0900_0000，Device-nGnRnE）映射到 seriald 的用户地址空间 `USER_DEVICE_BASE = 0x8020000000`（`PAGE_USER_DEVICE`）
+- [x] `gic.rs`：UART 中断 INTID 33（SPI 1）；`enable_spi` / `disable_spi` / `clear_spi_pending`；`handle_irq` 分发到 `uart_irq::on_irq`
+- [x] `uart_irq.rs`：中断转发（GIC 先屏蔽 UART IRQ → 唤醒 `irq_wait` 的任务）；系统调用 13 `irq_wait`、14 `irq_ack`
+- [x] `user/seriald`：独占 UART 设备页，IPC 协议 `[1,bytes]` 写串口回 "OK"、`[2]` 等一次 UART 中断读 1 字符、`[3]` 回 "BYE" 后退出；初始化 LCR_H/CR/IMSC/ICR
+- [x] `user/serial-client`：通过 IPC 让 seriald 写串口、等 'Z'（UART 中断）、让服务退出、再调用确认服务已消失（超时）
+- [x] `tools/run-g4.sh`：G1/G2/G3 标记不回归 + 9 个 G4 标记 + 反向检查 + 退出码；`( sleep 3; printf Z ) | qemu ...` 给 QEMU 标准输入送 'Z'
+- [x] QEMU 验收：`sh /mnt/d/plain/tools/run-g4.sh` → **通过**，QEMU 退出码 0，日志 `logs/g4-qemu.log`、`logs/g4-run.log`
+- 输出要点：`g4: seriald and client started` → `seriald: up` → `serial-client: wrote hi`（串口真的打印了）→ `serial-client: got Z from uart irq` → `serial-client: asked seriald to exit` → `seriald: exit` → `serial-client: seriald gone ok` → `g4 ok`
+- 备注：`run-g3.sh` 是 G3 时刻的脚本（当时 G3 结束就退出）；G4 起流程会继续进入下一阶段，所以用 `run-g4.sh` 做当前总验收
 
 ---
 
@@ -173,4 +192,5 @@
 - [x] G1：arm64 内存、异常与定时器（通过，日志 `logs/g1-qemu.log`）
 - [x] G2：任务、调度与用户态
 - [x] G3：同步 IPC 与能力（第一个可演示成果）
-- [ ] G4–G12：见 `docs/DEVELOPMENT.md` 第 15 章
+- [x] G4：用户态串口服务与中断（通过，日志 `logs/g4-qemu.log`）
+- [ ] G5–G12：见 `docs/DEVELOPMENT.md` 第 15 章

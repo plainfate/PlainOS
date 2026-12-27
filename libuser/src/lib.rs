@@ -135,6 +135,31 @@ pub fn ipc_call(
     }
 }
 
+/// 9 ipc_call 的原始版本（测试非法指针用）。
+pub fn ipc_call_raw(
+    handle: usize,
+    send_ptr: usize,
+    send_len: usize,
+    recv_ptr: usize,
+    recv_cap: usize,
+    timeout_ticks: usize,
+) -> Result<usize, usize> {
+    let (ret, err) = syscall6(
+        9,
+        handle,
+        send_ptr,
+        send_len,
+        recv_ptr,
+        recv_cap,
+        timeout_ticks,
+    );
+    if err == 0 {
+        Ok(ret)
+    } else {
+        Err(err)
+    }
+}
+
 /// 10 ipc_receive(handle, recv, timeout_ticks) → 消息长度。
 pub fn ipc_receive(
     handle: usize,
@@ -165,6 +190,17 @@ pub fn ipc_reply(token: usize, data: &[u8]) -> Result<usize, usize> {
     } else {
         Err(err)
     }
+}
+
+/// 13 irq_wait(intid)：阻塞直到该中断到达（G4 串口服务用）。
+pub fn irq_wait(intid: usize) -> usize {
+    let (ret, _err) = syscall(13, intid, 0);
+    ret
+}
+
+/// 14 irq_ack(intid)：清 pending、重新打开该中断。
+pub fn irq_ack(intid: usize) {
+    let _ = syscall(14, intid, 0);
 }
 
 extern "C" {

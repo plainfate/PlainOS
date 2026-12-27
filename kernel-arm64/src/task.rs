@@ -51,7 +51,11 @@ impl HandleEntry {
     };
 }
 
-/// 权限位（G3 简化）：最低 4 位够用，全部权限 = 0xF。
+/// 权限位（G3）：send=调用方、recv=接收方、manage=复制/管理。
+pub const RIGHTS_SEND: u32 = 1;
+pub const RIGHTS_RECV: u32 = 2;
+pub const RIGHTS_MANAGE: u32 = 4;
+/// 全部权限。
 pub const RIGHTS_ALL: u32 = 0xF;
 
 #[derive(Clone, Copy)]
@@ -395,7 +399,12 @@ fn finish() -> bool {
         console::write_line("g2 ok");
         PHASE.store(1, Ordering::Relaxed);
         CURRENT.store(usize::MAX, Ordering::Relaxed);
-        return crate::start_g3_phase();
+        SWITCHES.store(0, Ordering::Relaxed);
+        if crate::start_g3_phase() {
+            return true;
+        }
+        console::write_line("g3 phase start FAILED");
+        console::exit_failure(1);
     }
     if phase == 1 {
         console::write_bytes(b"g3 context switches: ");
@@ -404,6 +413,17 @@ fn finish() -> bool {
         console::write_line("all ipc tasks exited");
         console::write_line("g3 ok");
         PHASE.store(2, Ordering::Relaxed);
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        SWITCHES.store(0, Ordering::Relaxed);
+        if crate::start_g4_phase() {
+            return true;
+        }
+        console::write_line("g4 phase start FAILED");
+        console::exit_failure(1);
+    }
+    if phase == 2 {
+        console::write_line("g4 ok");
+        PHASE.store(3, Ordering::Relaxed);
     }
     console::exit_success();
 }
