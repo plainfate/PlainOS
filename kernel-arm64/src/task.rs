@@ -529,6 +529,7 @@ fn finish() -> bool {
     if phase == 5 {
         console::write_line("g6 ok");
         PHASE.store(6, Ordering::Relaxed);
+        crate::start_smp_phase();
     }
     console::exit_success();
 }

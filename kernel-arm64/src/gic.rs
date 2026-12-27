@@ -45,6 +45,9 @@ pub fn init() {
         // G4：UART 中断（INTID 33 = ISENABLER1 的 bit 1）先不开，等 seriald 要用了再开
         let uart_prio = (GICD_BASE + GICD_IPRIORITYR + UART_IRQ as usize) as *mut u8;
         write_volatile(uart_prio, 0x80);
+        // G7：多核时把 UART SPI 显式定向到 CPU0（否则 -smp 2 下默认目标可能不是 CPU0）
+        let uart_target = (GICD_BASE + 0x800 + UART_IRQ as usize) as *mut u8;
+        write_volatile(uart_target, 0x01);
 
         // CPU 接口：放行所有优先级、打开 Group 1
         write_volatile(reg(GICC_BASE + GICC_PMR), 0xFF);

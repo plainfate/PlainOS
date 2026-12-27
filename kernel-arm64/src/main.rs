@@ -19,6 +19,7 @@ mod gic;
 mod ipc;
 mod mm;
 mod notify;
+mod smp;
 mod syscall;
 mod task;
 mod timer;
@@ -214,6 +215,30 @@ pub fn start_g6_prio_phase() -> bool {
     }
     console::write_line("g6: priority policy started");
     true
+}
+
+/// G7 阶段：用 PSCI 启动从核（CPU1），等它跑定时器中断后打印结果并退出。
+pub fn start_smp_phase() -> ! {
+    console::write_line("g7: starting secondary core");
+    if !smp::start_secondary(1) {
+        // -smp 1 时没有从核：记录并正常结束（向后兼容单核运行）
+        console::write_line("g7: no secondary core (smp 1)");
+        console::exit_success();
+    }
+    let mut spins = 0u64;
+    while smp::secondary_ticks() < 3 && spins < 500_000_000 {
+        spins += 1;
+        core::hint::spin_loop();
+    }
+    console::write_bytes(b"g7: core 1 ticks = ");
+    console::write_u64(smp::secondary_ticks());
+    console::write_bytes(b"\n");
+    if smp::secondary_ticks() >= 3 {
+        console::write_line("g7 ok");
+        console::exit_success();
+    }
+    console::write_line("g7: FAILED (secondary core did not tick)");
+    console::exit_failure(1);
 }
 
 /// G5 阶段：建端点、启动 memfs 和它的客户端。

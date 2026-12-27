@@ -5,7 +5,7 @@
 - 文档：`docs/DEVELOPMENT.md` v0.3（已按新方向重写）；决策记录：`docs/DECISIONS.md`
 - 上次更新日期：2026-12-27
 - 项目名：plainkernel
-- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G6（G6：异步 IPC 与调度扩展）已完成并通过验收**，下一步是 **G7：多核 SMP**
+- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G7（G7：多核 SMP，最小版）已完成并通过验收**，下一步是 **G9：网络服务**
 - 旧路线（RISC-V）M0、M1 已完成，保留为历史（见下）；旧 M2–M8 排期作废
 - 交接文档：`docs/HANDOFF.md`
 - **新目标（2026-12-27 晚，用户确认）**：连续自动推进 G2–G12（去掉 x86_64 移植和图形界面，**做多核 SMP**），全部功能完成后做**第一个发行镜像 PlainOS v0.01**（arm64）。用户授权：每个里程碑做完直接汇报、**不用等确认**；验收用日志+命令，争取画面演示；遇到拿不准的可以再问（已问完两轮）。
@@ -139,6 +139,16 @@
 - 测试发现并修复的 bug：`notify_signal` 唤醒等待者时仍然 `count += 1`，导致多出一次信号（超时测试暴露）；改为“有等待者直接交付、不计数”
 - 备注：通知对象没有引用计数回收（同端点的已知限制）；Priority 只影响选择顺序，不做优先级继承/抢占式优先级提升
 
+### G7：多核 SMP（最小版，通过，2026-12-27）
+
+- [x] `kernel-arm64/src/smp.rs`：PSCI CPU_ON（`hvc #0`，DTB 的 method = hvc）启动从核 CPU1；从核入口 `_secondary_start`（汇编）：按 MPIDR 取核号 → 用 `__secondary_stacks`（4 × 16 KiB）设独立栈 → 设 `VBAR_EL1` → `secondary_main`
+- [x] 从核初始化：GIC CPU 接口（GICC_PMR/CTLR，banked）、**自行使能 PPI 30**（GICD_ISENABLER0 是每核 banked 的）、本核通用定时器（`timer::init_local`）、开 IRQ
+- [x] `timer::on_interrupt` 按 `smp::core_id()` 分流：CPU0 走原来的 tick/超时逻辑；从核只计数（`SECONDARY_TICKS`）
+- [x] `main::start_smp_phase`：启动从核 → 轮询 `secondary_ticks() >= 3` → 打印 `g7: core 1 ticks = 3`、`g7 ok`、退出；`-smp 1` 时打印 `g7: no secondary core (smp 1)` 并正常结束（向后兼容）
+- [x] `tools/run-g7.sh`：`-smp 2`；G1–G6 标记不回归 + G7 标记 + 反向 + 退出码；QEMU 退出码 0，日志 `logs/g7-qemu.log`、`logs/g7-run.log`
+- 踩坑记录：① `-smp 2` 下 UART SPI 33 默认目标核不是 CPU0 → 在 GICD_ITARGETSR 里把 UART SPI 显式定向到 CPU0；② 从核收不到定时器中断 → PPI 使能位是每核 banked，从核自己再写一次 ISENABLER0 bit30；③ 两核同时写 UART 输出交错 → 从核只计数不打印，由主核统一打印
+- **范围限制（重要）**：G7 只做到“从核能启动、独立跑定时器中断”。**每核调度（从核跑任务）、IPI、自旋锁、全局任务表的多核安全还没做**（当前任务表/调度器仍是单核假设）；多核下调度与 IPC 的并发正确性测试待做。G7 记为“最小版/部分完成”
+
 ---
 
 ## 历史记录：旧 RISC-V 路线（M0、M1）
@@ -214,4 +224,5 @@
 - [x] G4：用户态串口服务与中断（通过，日志 `logs/g4-qemu.log`）
 - [x] G5：内存文件系统（通过，日志 `logs/g5-qemu.log`）
 - [x] G6：异步 IPC 与调度扩展（通过，日志 `logs/g6-qemu.log`）
-- [ ] G7–G12：见 `docs/DEVELOPMENT.md` 第 15 章
+- [x] G7：多核 SMP（最小版：从核启动 + 独立定时器；每核调度/IPI/锁待做）
+- [ ] G9–G12：见 `docs/DEVELOPMENT.md` 第 15 章

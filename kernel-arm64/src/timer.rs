@@ -42,6 +42,18 @@ pub fn init() {
     }
 }
 
+/// G7：只装填本核的定时器（从核用；不打印）。
+pub fn init_local() {
+    let freq = cntfrq();
+    let interval = freq / TICK_DIVISOR;
+    // SAFETY: 写本核的 CNTP_TVAL_EL0 / CNTP_CTL_EL0。
+    unsafe {
+        asm!("msr cntp_tval_el0, {0}", in(reg) interval, options(nostack, nomem));
+        asm!("msr cntp_ctl_el0, {0}", in(reg) 1u64, options(nostack, nomem));
+        asm!("isb", options(nostack, nomem));
+    }
+}
+
 /// 定时器中断处理：重新装填定时器并计数。
 pub fn on_interrupt() {
     let freq = cntfrq();
@@ -51,9 +63,14 @@ pub fn on_interrupt() {
         asm!("msr cntp_tval_el0, {0}", in(reg) interval, options(nostack, nomem));
         asm!("isb", options(nostack, nomem));
     }
-    let now = TICKS.fetch_add(1, Ordering::SeqCst) + 1;
-    // G3：超时唤醒（把到期的 Blocked 任务变成 Ready）
-    crate::ipc::on_tick(now);
+    if crate::smp::core_id() == 0 {
+        let now = TICKS.fetch_add(1, Ordering::SeqCst) + 1;
+        // G3：超时唤醒（把到期的 Blocked 任务变成 Ready）
+        crate::ipc::on_tick(now);
+    } else {
+        // G7：从核只计数（还没有从核调度）
+        crate::smp::on_secondary_tick();
+    }
 }
 
 /// 当前已收到的定时器中断次数。
