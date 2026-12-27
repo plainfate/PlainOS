@@ -51,7 +51,9 @@ pub fn on_interrupt() {
         asm!("msr cntp_tval_el0, {0}", in(reg) interval, options(nostack, nomem));
         asm!("isb", options(nostack, nomem));
     }
-    TICKS.fetch_add(1, Ordering::SeqCst);
+    let now = TICKS.fetch_add(1, Ordering::SeqCst) + 1;
+    // G3：超时唤醒（把到期的 Blocked 任务变成 Ready）
+    crate::ipc::on_tick(now);
 }
 
 /// 当前已收到的定时器中断次数。

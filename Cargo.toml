@@ -1,5 +1,5 @@
 [workspace]
-members = ["kernel", "kernel-arm64", "plainmm", "libuser", "user/hello-a", "user/hello-b"]
+members = ["kernel", "kernel-arm64", "plainmm", "libuser", "user/hello-a", "user/hello-b", "user/ipc-a", "user/ipc-b"]
 resolver = "2"
 
 [workspace.package]

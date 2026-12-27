@@ -1,11 +1,8 @@
-//! G2：任务与调度（arm64）。
+//! G2/G3：任务、调度、句柄表与阻塞态（arm64）。
 //!
-//! 设计：
-//! - 每个任务有自己的 L0 页表（复制内核 L0[0] 共享内核恒等映射，用户区从 USER_BASE 开始）；
-//! - 每个任务有 16 KiB 内核栈（静态数组，位于内核 .bss，恒等映射）；
-//! - 任务不在运行时，完整的 CPU 现场（TrapFrame）保存在它的内核栈顶下方 272 字节；
-//! - 轮转调度：`schedule()` 保存当前任务的内核 SP，选下一个 Ready 任务，切换 TTBR0，
-//!   返回下一个任务的 TrapFrame 指针（汇编负责 `mov sp, x0; RESTORE_REGS; eret`）。
+//! - 每任务：独立 L0 地址空间、16 KiB 内核栈、TrapFrame 现场、句柄表；
+//! - 轮转调度：`schedule()` 保存当前任务内核 SP，选下一个 Ready 任务，切 TTBR0；
+//! - G3：Blocked 状态（IPC 阻塞/超时），句柄表（端点能力），阶段收尾（G2 → G3）。
 
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -19,13 +16,43 @@ pub const MAX_TASKS: usize = 8;
 const KSTACK_SIZE: usize = 16 * 1024;
 const USER_STACK_PAGES: usize = 4;
 
+/// 每任务句柄表大小（句柄 0 保留为无效）。
+pub const MAX_HANDLES: usize = 16;
+/// IPC 消息最大长度（字节）。
+pub const MAX_MSG: usize = 256;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TaskState {
     Unused,
     Ready,
     Running,
+    Blocked,
     Exited,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HandleKind {
+    Free,
+    Endpoint,
+}
+
+#[derive(Clone, Copy)]
+pub struct HandleEntry {
+    pub kind: HandleKind,
+    pub obj: usize,
+    pub rights: u32,
+}
+
+impl HandleEntry {
+    pub const EMPTY: HandleEntry = HandleEntry {
+        kind: HandleKind::Free,
+        obj: 0,
+        rights: 0,
+    };
+}
+
+/// 权限位（G3 简化）：最低 4 位够用，全部权限 = 0xF。
+pub const RIGHTS_ALL: u32 = 0xF;
 
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
@@ -38,16 +65,50 @@ pub struct Task {
     pub l0: usize,
     pub entry: usize,
     pub name: &'static str,
+    /// 每任务句柄表（能力）。
+    pub handles: [HandleEntry; MAX_HANDLES],
+
+    // ---- G3：同步 IPC 状态 ----
+    pub ipc_send: [u8; MAX_MSG],
+    pub ipc_send_len: usize,
+    pub ipc_recv_ptr: usize,
+    pub ipc_recv_cap: usize,
+    pub ipc_inbox: [u8; MAX_MSG],
+    pub ipc_inbox_len: usize,
+    pub ipc_inbox_ready: bool,
+    /// 收到消息后，回复给哪个任务（usize::MAX = 没有）。
+    pub ipc_reply_to: usize,
+    pub ipc_reply_buf: [u8; MAX_MSG],
+    pub ipc_reply_len: usize,
+    pub ipc_reply_ready: bool,
+    /// 阻塞超时的 tick 期限（0 = 不超时）。
+    pub ipc_deadline: u64,
+    /// 被唤醒时要写回 TrapFrame 的 (x0, x1)。
+    pub pending_result: Option<(u64, u64)>,
 }
 
 impl Task {
-    const EMPTY: Task = Task {
+    pub const EMPTY: Task = Task {
         state: TaskState::Unused,
         kernel_sp: 0,
         kstack_top: 0,
         l0: 0,
         entry: 0,
         name: "",
+        handles: [HandleEntry::EMPTY; MAX_HANDLES],
+        ipc_send: [0; MAX_MSG],
+        ipc_send_len: 0,
+        ipc_recv_ptr: 0,
+        ipc_recv_cap: 0,
+        ipc_inbox: [0; MAX_MSG],
+        ipc_inbox_len: 0,
+        ipc_inbox_ready: false,
+        ipc_reply_to: usize::MAX,
+        ipc_reply_buf: [0; MAX_MSG],
+        ipc_reply_len: 0,
+        ipc_reply_ready: false,
+        ipc_deadline: 0,
+        pending_result: None,
     };
 }
 
@@ -55,7 +116,7 @@ impl Task {
 struct KernelStack([u8; KSTACK_SIZE]);
 
 struct TaskTable(UnsafeCell<[Task; MAX_TASKS]>);
-// SAFETY: G2 单核；任务表只在异常处理/调度路径（关中断）里访问。
+// SAFETY: 单核；任务表只在关中断的异常/调度路径里访问。
 unsafe impl Sync for TaskTable {}
 
 struct StackTable(UnsafeCell<[KernelStack; MAX_TASKS]>);
@@ -63,41 +124,113 @@ struct StackTable(UnsafeCell<[KernelStack; MAX_TASKS]>);
 unsafe impl Sync for StackTable {}
 
 static TASKS: TaskTable = TaskTable(UnsafeCell::new([Task::EMPTY; MAX_TASKS]));
-static KSTACKS: StackTable = StackTable(UnsafeCell::new([const { KernelStack([0; KSTACK_SIZE]) }; MAX_TASKS]));
+static KSTACKS: StackTable =
+    StackTable(UnsafeCell::new([const { KernelStack([0; KSTACK_SIZE]) }; MAX_TASKS]));
 
 static CURRENT: AtomicUsize = AtomicUsize::new(usize::MAX);
 static SWITCHES: AtomicUsize = AtomicUsize::new(0);
+/// 测试阶段：0 = G2 hello 演示；1 = G3 IPC 演示；2 = 结束。
+static PHASE: AtomicUsize = AtomicUsize::new(0);
 
-fn tasks() -> &'static mut [Task; MAX_TASKS] {
+pub fn tasks_mut() -> &'static mut [Task; MAX_TASKS] {
     // SAFETY: 单核，所有访问都在关中断的异常/调度路径里。
     unsafe { &mut *TASKS.0.get() }
 }
 
-/// 初始化任务表（在创建任务之前调用；当前只是清零计数）。
+/// 取某个任务槽位的可变引用。
+pub fn task_at(slot: usize) -> &'static mut Task {
+    &mut tasks_mut()[slot]
+}
+
+pub fn current_slot() -> usize {
+    CURRENT.load(Ordering::Relaxed)
+}
+
+pub fn current_l0() -> usize {
+    let c = current_slot();
+    if c == usize::MAX {
+        pagetable::kernel_l0()
+    } else {
+        task_at(c).l0
+    }
+}
+
+/// 初始化任务表（在创建任务之前调用）。
 pub fn init() {
     CURRENT.store(usize::MAX, Ordering::Relaxed);
     SWITCHES.store(0, Ordering::Relaxed);
+    PHASE.store(0, Ordering::Relaxed);
 }
 
 /// 切换地址空间（写 TTBR0_EL1 并刷新 TLB）。
 fn switch_address_space(l0: usize) {
-    // SAFETY: l0 是一个有效的 L0 页表；切换后当前内核代码/栈仍然通过共享的 L0[0] 映射可访问。
+    // SAFETY: l0 是有效的 L0 页表；切换后当前内核代码/栈仍通过共享的 L0[0] 映射可访问。
     unsafe {
         core::arch::asm!("msr ttbr0_el1, {0}", in(reg) l0 as u64, options(nostack, nomem));
         core::arch::asm!("isb", options(nostack, nomem));
+        core::arch::asm!("dsb ish", options(nostack, nomem));
         core::arch::asm!("tlbi vmalle1", options(nostack, nomem));
         core::arch::asm!("dsb ish", options(nostack, nomem));
         core::arch::asm!("isb", options(nostack, nomem));
     }
 }
 
+// ---------------------------------------------------------------------------
+// 句柄表（能力）
+// ---------------------------------------------------------------------------
+
+pub fn handle_lookup(slot: usize, handle: usize) -> Option<HandleEntry> {
+    if handle == 0 || handle >= MAX_HANDLES {
+        return None;
+    }
+    let e = task_at(slot).handles[handle];
+    if e.kind == HandleKind::Free {
+        None
+    } else {
+        Some(e)
+    }
+}
+
+pub fn handle_alloc(slot: usize) -> Option<usize> {
+    for h in 1..MAX_HANDLES {
+        if task_at(slot).handles[h].kind == HandleKind::Free {
+            return Some(h);
+        }
+    }
+    None
+}
+
+pub fn handle_install(slot: usize, handle: usize, kind: HandleKind, obj: usize, rights: u32) {
+    if handle == 0 || handle >= MAX_HANDLES {
+        return;
+    }
+    task_at(slot).handles[handle] = HandleEntry { kind, obj, rights };
+}
+
+pub fn handle_close(slot: usize, handle: usize) -> bool {
+    if handle == 0 || handle >= MAX_HANDLES {
+        return false;
+    }
+    let t = task_at(slot);
+    if t.handles[handle].kind == HandleKind::Free {
+        return false;
+    }
+    t.handles[handle] = HandleEntry::EMPTY;
+    true
+}
+
+// ---------------------------------------------------------------------------
+// 任务创建
+// ---------------------------------------------------------------------------
+
 /// 新建一个用户任务：建地址空间、加载 ELF、分配用户栈、准备初始 TrapFrame。
 /// 返回任务槽位号。
 pub fn create_user_task(elf: &[u8], name: &'static str) -> usize {
-    let tasks = tasks();
+    let tasks = tasks_mut();
+    // 可复用 Unused 或已退出的槽位（G3 起任务槽可回收）
     let slot = tasks
         .iter()
-        .position(|t| t.state == TaskState::Unused)
+        .position(|t| t.state == TaskState::Unused || t.state == TaskState::Exited)
         .expect("任务表已满");
 
     let l0 = pagetable::new_user_address_space();
@@ -132,14 +265,14 @@ pub fn create_user_task(elf: &[u8], name: &'static str) -> usize {
         f.sp_el0 = pagetable::USER_STACK_TOP as u64;
     }
 
-    tasks[slot] = Task {
-        state: TaskState::Ready,
-        kernel_sp: frame_ptr as usize,
-        kstack_top,
-        l0,
-        entry,
-        name,
-    };
+    let mut t = Task::EMPTY;
+    t.state = TaskState::Ready;
+    t.kernel_sp = frame_ptr as usize;
+    t.kstack_top = kstack_top;
+    t.l0 = l0;
+    t.entry = entry;
+    t.name = name;
+    tasks[slot] = t;
 
     console::write_bytes(b"task: created ");
     console::write_bytes(name.as_bytes());
@@ -152,80 +285,149 @@ pub fn create_user_task(elf: &[u8], name: &'static str) -> usize {
     slot
 }
 
+// ---------------------------------------------------------------------------
+// 调度
+// ---------------------------------------------------------------------------
+
 /// 调度：保存当前任务现场（kernel_sp），选下一个 Ready 任务，切换地址空间。
 /// 返回下一个任务要恢复的 TrapFrame 指针。
 pub fn schedule(current_frame: *mut TrapFrame) -> *mut TrapFrame {
-    let tasks = tasks();
-    let cur = CURRENT.load(Ordering::Relaxed);
-
-    if cur != usize::MAX {
-        tasks[cur].kernel_sp = current_frame as usize;
-        if tasks[cur].state == TaskState::Running {
-            tasks[cur].state = TaskState::Ready;
+    let cur0 = CURRENT.load(Ordering::Relaxed);
+    if cur0 != usize::MAX {
+        let t = task_at(cur0);
+        t.kernel_sp = current_frame as usize;
+        if t.state == TaskState::Running {
+            t.state = TaskState::Ready;
         }
     }
 
-    let start = if cur == usize::MAX { 0 } else { (cur + 1) % MAX_TASKS };
-    let mut next = usize::MAX;
-    for k in 0..MAX_TASKS {
-        let i = (start + k) % MAX_TASKS;
-        if tasks[i].state == TaskState::Ready {
-            next = i;
-            break;
+    loop {
+        let cur = CURRENT.load(Ordering::Relaxed);
+        let start = if cur == usize::MAX { 0 } else { (cur + 1) % MAX_TASKS };
+        let mut next = usize::MAX;
+        for k in 0..MAX_TASKS {
+            let i = (start + k) % MAX_TASKS;
+            if task_at(i).state == TaskState::Ready {
+                next = i;
+                break;
+            }
         }
-    }
 
-    if next == usize::MAX {
-        let alive = tasks
-            .iter()
-            .any(|t| t.state == TaskState::Ready || t.state == TaskState::Running);
+        if next != usize::MAX {
+            if next != cur {
+                SWITCHES.fetch_add(1, Ordering::Relaxed);
+            }
+            task_at(next).state = TaskState::Running;
+            CURRENT.store(next, Ordering::Relaxed);
+            switch_address_space(task_at(next).l0);
+            on_resume(next);
+            return task_at(next).kernel_sp as *mut TrapFrame;
+        }
+
+        // 没有 Ready 的任务：看看还有没有活着的
+        let alive = (0..MAX_TASKS).any(|i| {
+            matches!(
+                task_at(i).state,
+                TaskState::Ready | TaskState::Running | TaskState::Blocked
+            )
+        });
         if !alive {
-            finish();
+            if finish() {
+                continue; // 新阶段的任务已经就绪
+            }
         }
-        panic!("调度器：没有可运行的任务，但还有任务存活");
-    }
 
-    if next != cur {
-        SWITCHES.fetch_add(1, Ordering::Relaxed);
+        // 有 Blocked 任务：开中断等定时器（超时会把任务唤醒成 Ready）
+        // SAFETY: 异常向量已安装；等待期间到来的 IRQ 由 el1_irq_handler 处理。
+        unsafe {
+            core::arch::asm!("msr daifclr, #2", options(nostack, nomem));
+            core::arch::asm!("wfi", options(nostack, nomem));
+            core::arch::asm!("msr daifset, #2", options(nostack, nomem));
+        }
     }
-    tasks[next].state = TaskState::Running;
-    CURRENT.store(next, Ordering::Relaxed);
-    switch_address_space(tasks[next].l0);
-
-    tasks[next].kernel_sp as *mut TrapFrame
 }
 
-/// 所有任务都退出后的收尾：打印 G2 标记并让 QEMU 正常退出。
-fn finish() -> ! {
-    console::write_bytes(b"context switches: ");
-    console::write_u64(SWITCHES.load(Ordering::Relaxed) as u64);
-    console::write_bytes(b"\n");
-    console::write_line("all user tasks exited");
-    console::write_line("g2 ok");
+/// 任务被恢复运行前：把挂起的结果写进它的 TrapFrame，或把 IPC 数据拷进用户缓冲区。
+/// 此时 TTBR0 已经切到这个任务的地址空间，可以访问它的用户内存。
+pub fn on_resume(slot: usize) {
+    let t = task_at(slot);
+    let f = t.kernel_sp as *mut TrapFrame;
+
+    if t.ipc_inbox_ready {
+        t.ipc_inbox_ready = false;
+        let n = core::cmp::min(t.ipc_inbox_len, t.ipc_recv_cap);
+        // SAFETY: ipc_recv_ptr 是调用 ipc_receive 时校验过的用户缓冲区。
+        unsafe {
+            core::ptr::copy_nonoverlapping(t.ipc_inbox.as_ptr(), t.ipc_recv_ptr as *mut u8, n);
+            (*f).regs[0] = n as u64;
+            (*f).regs[1] = 0;
+        }
+    }
+
+    if t.ipc_reply_ready {
+        t.ipc_reply_ready = false;
+        let n = core::cmp::min(t.ipc_reply_len, t.ipc_recv_cap);
+        // SAFETY: ipc_recv_ptr 是调用 ipc_call 时校验过的用户缓冲区。
+        unsafe {
+            core::ptr::copy_nonoverlapping(t.ipc_reply_buf.as_ptr(), t.ipc_recv_ptr as *mut u8, n);
+            (*f).regs[0] = n as u64;
+            (*f).regs[1] = 0;
+        }
+    }
+
+    if let Some((r0, r1)) = t.pending_result.take() {
+        // SAFETY: f 是该任务有效的 TrapFrame。
+        unsafe {
+            (*f).regs[0] = r0;
+            (*f).regs[1] = r1;
+        }
+    }
+}
+
+/// 所有任务都退出后的收尾。返回 true 表示已经开始了下一阶段（有新任务就绪）。
+fn finish() -> bool {
+    let phase = PHASE.load(Ordering::Relaxed);
+    if phase == 0 {
+        console::write_bytes(b"context switches: ");
+        console::write_u64(SWITCHES.load(Ordering::Relaxed) as u64);
+        console::write_bytes(b"\n");
+        console::write_line("all user tasks exited");
+        console::write_line("g2 ok");
+        PHASE.store(1, Ordering::Relaxed);
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        return crate::start_g3_phase();
+    }
+    if phase == 1 {
+        console::write_bytes(b"g3 context switches: ");
+        console::write_u64(SWITCHES.load(Ordering::Relaxed) as u64);
+        console::write_bytes(b"\n");
+        console::write_line("all ipc tasks exited");
+        console::write_line("g3 ok");
+        PHASE.store(2, Ordering::Relaxed);
+    }
     console::exit_success();
 }
 
 /// 第一次进入用户态：选第一个 Ready 任务，切地址空间，恢复现场并 eret。
 pub fn start() -> ! {
-    let tasks = tasks();
-    let first = tasks
-        .iter()
-        .position(|t| t.state == TaskState::Ready)
+    let first = (0..MAX_TASKS)
+        .find(|&i| task_at(i).state == TaskState::Ready)
         .expect("没有可运行的任务");
-    tasks[first].state = TaskState::Running;
+    task_at(first).state = TaskState::Running;
     CURRENT.store(first, Ordering::Relaxed);
-    switch_address_space(tasks[first].l0);
+    switch_address_space(task_at(first).l0);
+    on_resume(first);
 
     console::write_line("tasks: switching to user mode");
-    // kernel_sp 指向该任务内核栈上的有效 TrapFrame；trap_enter 恢复它并 eret 到 EL0。
-    crate::trap::enter_frame(tasks[first].kernel_sp as *mut TrapFrame)
+    crate::trap::enter_frame(task_at(first).kernel_sp as *mut TrapFrame)
 }
 
-/// 当前任务退出（由 task_exit 系统调用调用）。调用后要立刻 schedule。
+/// 当前任务退出（由 task_exit 系统调用或用户异常调用）。调用后要立刻 schedule。
 pub fn exit_current() {
     let cur = CURRENT.load(Ordering::Relaxed);
     if cur != usize::MAX {
-        tasks()[cur].state = TaskState::Exited;
+        task_at(cur).state = TaskState::Exited;
+        crate::ipc::on_task_exit(cur);
     }
 }
 
@@ -235,6 +437,6 @@ pub fn current_name() -> &'static str {
     if cur == usize::MAX {
         "none"
     } else {
-        tasks()[cur].name
+        task_at(cur).name
     }
 }

@@ -15,6 +15,7 @@
 mod console;
 mod elf;
 mod gic;
+mod ipc;
 mod mm;
 mod syscall;
 mod task;
@@ -140,6 +141,7 @@ pub extern "C" fn kernel_main() -> ! {
 
     // 7. G2：创建两个用户态任务，轮转调度它们（用户程序内嵌在核心里）
     task::init();
+    ipc::init();
     let _a = task::create_user_task(USER_HELLO_A, "A");
     let _b = task::create_user_task(USER_HELLO_B, "B");
     console::write_line("tasks: created 2 user tasks");
@@ -152,6 +154,46 @@ static USER_HELLO_A: &[u8] =
 /// 用户程序 B。
 static USER_HELLO_B: &[u8] =
     include_bytes!("../../target/aarch64-unknown-none/release/user-hello-b");
+
+/// G3 用户程序 A（IPC 测试）。
+static USER_IPC_A: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-ipc-a");
+/// G3 用户程序 B（IPC 测试）。
+static USER_IPC_B: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-ipc-b");
+
+/// G3 阶段：建三个端点、建两个 IPC 测试任务，并把句柄装进它们的句柄表。
+/// 由 `task::finish()` 在 G2 阶段结束后调用。
+pub fn start_g3_phase() -> bool {
+    use task::HandleKind;
+
+    let ep1 = match ipc::create_endpoint() {
+        Some(e) => e,
+        None => return false,
+    };
+    let ep2 = match ipc::create_endpoint() {
+        Some(e) => e,
+        None => return false,
+    };
+    let ep3 = match ipc::create_endpoint() {
+        Some(e) => e,
+        None => return false,
+    };
+
+    // A：句柄 1 → ep1（ping-pong）、2 → ep2（对端退出）、3 → ep3（超时）
+    let a = task::create_user_task(USER_IPC_A, "ipc-A");
+    task::handle_install(a, 1, HandleKind::Endpoint, ep1, task::RIGHTS_ALL);
+    task::handle_install(a, 2, HandleKind::Endpoint, ep2, task::RIGHTS_ALL);
+    task::handle_install(a, 3, HandleKind::Endpoint, ep3, task::RIGHTS_ALL);
+
+    // B：句柄 1 → ep1、2 → ep2
+    let b = task::create_user_task(USER_IPC_B, "ipc-B");
+    task::handle_install(b, 1, HandleKind::Endpoint, ep1, task::RIGHTS_ALL);
+    task::handle_install(b, 2, HandleKind::Endpoint, ep2, task::RIGHTS_ALL);
+
+    console::write_line("ipc: endpoints created; ipc tasks started");
+    true
+}
 
 /// 发生 panic 时输出原因并让 QEMU 以失败码退出，避免带着损坏状态继续运行。
 #[panic_handler]

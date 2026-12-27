@@ -336,3 +336,41 @@ pub fn alloc_user_page() -> usize {
     unsafe { core::ptr::write_bytes(pa as *mut u8, 0, PAGE_SIZE) };
     pa
 }
+
+/// 某一个用户虚拟页是否已映射（遍历 L0→L3 看末级是不是有效页描述符）。
+pub fn user_page_mapped(l0: usize, va: usize) -> bool {
+    let i0 = (va >> 39) & 0x1ff;
+    if i0 == 0 {
+        return false;
+    }
+    let mut table = l0;
+    for shift in [39usize, 30, 21] {
+        let e = read_entry(table, (va >> shift) & 0x1ff);
+        if (e & 3) != DESC_TABLE_OR_PAGE {
+            return false;
+        }
+        table = (e & 0x0000_FFFF_FFFF_F000) as usize;
+    }
+    let e = read_entry(table, (va >> 12) & 0x1ff);
+    (e & 3) == DESC_TABLE_OR_PAGE && (e & 1) != 0
+}
+
+/// 确认 [ptr, ptr+len) 的每一页都已映射在用户区（G2 审查后加的校验，
+/// 防止未映射的用户指针让内核触发数据异常而死机）。
+pub fn user_range_mapped(l0: usize, ptr: usize, len: usize) -> bool {
+    if !user_range_ok(ptr, len) {
+        return false;
+    }
+    if len == 0 {
+        return true;
+    }
+    let end = ptr + len;
+    let mut va = ptr & !0xfff;
+    while va < end {
+        if !user_page_mapped(l0, va) {
+            return false;
+        }
+        va += PAGE_SIZE;
+    }
+    true
+}

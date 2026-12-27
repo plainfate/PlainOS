@@ -20,8 +20,11 @@ for f in /mnt/d/plain/kernel-arm64/src/*.rs /mnt/d/plain/kernel-arm64/src/mm/*.r
          /mnt/d/plain/kernel-arm64/linker.ld /mnt/d/plain/Cargo.toml /mnt/d/plain/Cargo.lock \
          /mnt/d/plain/.cargo/config.toml /mnt/d/plain/plainmm/src/frame.rs \
          /mnt/d/plain/plainmm/src/lib.rs /mnt/d/plain/libuser/src/lib.rs \
+         /mnt/d/plain/libuser/Cargo.toml \
          /mnt/d/plain/user/user.ld /mnt/d/plain/user/hello-a/src/main.rs \
          /mnt/d/plain/user/hello-b/src/main.rs \
+         /mnt/d/plain/user/hello-a/Cargo.toml /mnt/d/plain/user/hello-b/Cargo.toml \
+         /mnt/d/plain/user/hello-a/build.rs /mnt/d/plain/user/hello-b/build.rs \
          /mnt/d/plain/tools/build-kernel-arm64.sh; do
     if [ -f "$f" ] && [ "$f" -nt "$KERNEL" ]; then
         echo "产物已过期：$f 比内核产物新"

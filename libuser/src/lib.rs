@@ -1,4 +1,4 @@
-//! plainkernel 用户态运行时库 libuser（G2 最小版）。
+//! plainkernel 用户态运行时库 libuser（G2 最小版 + G3 IPC 封装）。
 //!
 //! 提供系统调用封装（arm64：x8 调用号，x0–x5 参数，x0 返回，x1 错误码）、
 //! 程序入口 `_start` 和 panic 处理。
@@ -25,6 +25,36 @@ fn syscall(num: usize, a0: usize, a1: usize) -> (usize, usize) {
     (ret, err)
 }
 
+/// 六参数系统调用（x0–x5）。
+#[inline]
+fn syscall6(
+    num: usize,
+    a0: usize,
+    a1: usize,
+    a2: usize,
+    a3: usize,
+    a4: usize,
+    a5: usize,
+) -> (usize, usize) {
+    let ret: usize;
+    let err: usize;
+    // SAFETY: 内核保存/恢复所有寄存器；svc #0 进入内核。
+    unsafe {
+        asm!(
+            "svc #0",
+            in("x8") num,
+            inlateout("x0") a0 => ret,
+            inlateout("x1") a1 => err,
+            in("x2") a2,
+            in("x3") a3,
+            in("x4") a4,
+            in("x5") a5,
+            options(nostack),
+        );
+    }
+    (ret, err)
+}
+
 /// 调试输出：把 bytes 写给内核的调试控制台。返回写入字节数。
 pub fn debug_write(bytes: &[u8]) -> usize {
     let (ret, err) = syscall(0, bytes.as_ptr() as usize, bytes.len());
@@ -44,6 +74,96 @@ pub fn task_yield() {
 pub fn task_exit(code: usize) -> ! {
     loop {
         let _ = syscall(1, code, 0);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// G3：句柄与同步 IPC
+// ---------------------------------------------------------------------------
+
+/// 8 endpoint_create() → 新端点句柄。
+pub fn endpoint_create() -> Result<usize, usize> {
+    let (ret, err) = syscall(8, 0, 0);
+    if err == 0 {
+        Ok(ret)
+    } else {
+        Err(err)
+    }
+}
+
+/// 6 handle_duplicate(handle, rights) → 新句柄。rights=0 表示复制原权限。
+pub fn handle_duplicate(handle: usize, rights: usize) -> Result<usize, usize> {
+    let (ret, err) = syscall(6, handle, rights);
+    if err == 0 {
+        Ok(ret)
+    } else {
+        Err(err)
+    }
+}
+
+/// 7 handle_close(handle)。
+pub fn handle_close(handle: usize) -> Result<(), usize> {
+    let (_, err) = syscall(7, handle, 0);
+    if err == 0 {
+        Ok(())
+    } else {
+        Err(err)
+    }
+}
+
+/// 9 ipc_call(handle, send, recv, timeout_ticks) → 回复长度。
+/// timeout_ticks = 0 表示不超时。
+pub fn ipc_call(
+    handle: usize,
+    send: &[u8],
+    recv: &mut [u8],
+    timeout_ticks: usize,
+) -> Result<usize, usize> {
+    let (ret, err) = syscall6(
+        9,
+        handle,
+        send.as_ptr() as usize,
+        send.len(),
+        recv.as_mut_ptr() as usize,
+        recv.len(),
+        timeout_ticks,
+    );
+    if err == 0 {
+        Ok(ret)
+    } else {
+        Err(err)
+    }
+}
+
+/// 10 ipc_receive(handle, recv, timeout_ticks) → 消息长度。
+pub fn ipc_receive(
+    handle: usize,
+    recv: &mut [u8],
+    timeout_ticks: usize,
+) -> Result<usize, usize> {
+    let (ret, err) = syscall6(
+        10,
+        handle,
+        recv.as_mut_ptr() as usize,
+        recv.len(),
+        timeout_ticks,
+        0,
+        0,
+    );
+    if err == 0 {
+        Ok(ret)
+    } else {
+        Err(err)
+    }
+}
+
+/// 11 ipc_reply(token, data) → 回复长度。token 在 G3 里只作保留（传 0）。
+pub fn ipc_reply(token: usize, data: &[u8]) -> Result<usize, usize> {
+    let (ret, err) = syscall6(11, token, data.as_ptr() as usize, data.len(), 0, 0, 0);
+    if err == 0 {
+        Ok(ret)
+    } else {
+        Err(err)
     }
 }
 

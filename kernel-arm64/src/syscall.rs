@@ -1,11 +1,12 @@
-//! G2 的最小系统调用集合（arm64：x8 = 调用号，x0–x5 参数，x0 返回，x1 错误码）。
+//! G2/G3 系统调用分发（arm64：x8 = 调用号，x0–x5 参数，x0 返回，x1 错误码）。
 //!
-//! 目前只有三个：
-//! - 0 `debug_write(ptr, len)`：开发期调试输出；
-//! - 1 `task_exit(code)`：结束当前任务；
-//! - 2 `task_yield()`：主动让出 CPU。
+//! 已实现（编号与 docs/DEVELOPMENT.md 21.2 的初始表一致）：
+//! - 0 debug_write、1 task_exit、2 task_yield；
+//! - 6 handle_duplicate、7 handle_close、8 endpoint_create；
+//! - 9 ipc_call、10 ipc_receive、11 ipc_reply。
 
 use crate::console;
+use crate::ipc;
 use crate::mm::pagetable;
 use crate::task;
 use crate::trap::TrapFrame;
@@ -17,12 +18,16 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
         0 => {
             let ptr = frame.regs[0] as usize;
             let len = frame.regs[1] as usize;
-            if len > 4096 || !pagetable::user_range_ok(ptr, len) {
+            let l0 = task::current_l0();
+            if len > 4096
+                || !pagetable::user_range_ok(ptr, len)
+                || !pagetable::user_range_mapped(l0, ptr, len)
+            {
                 frame.regs[0] = u64::MAX;
-                frame.regs[1] = 1; // InvalidArgument
+                frame.regs[1] = ipc::E_INVALID_ARGUMENT;
                 return false;
             }
-            // SAFETY: 范围检查通过（在用户区内）；该内存已由用户页表映射。
+            // SAFETY: 页表映射校验通过：这段内存确实映射在用户区且可读。
             let bytes = unsafe { core::slice::from_raw_parts(ptr as *const u8, len) };
             console::write_bytes(bytes);
             frame.regs[0] = len as u64;
@@ -42,9 +47,15 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             frame.regs[1] = 0;
             true
         }
+        6 => ipc::sys_handle_duplicate(frame),
+        7 => ipc::sys_handle_close(frame),
+        8 => ipc::sys_endpoint_create(frame),
+        9 => ipc::sys_ipc_call(frame),
+        10 => ipc::sys_ipc_receive(frame),
+        11 => ipc::sys_ipc_reply(frame),
         _ => {
             frame.regs[0] = u64::MAX;
-            frame.regs[1] = 9; // NotSupported
+            frame.regs[1] = ipc::E_NOT_SUPPORTED;
             false
         }
     }

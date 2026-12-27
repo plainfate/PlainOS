@@ -37,3 +37,17 @@ version = "0.1.0"
 dependencies = [
  "libuser",
 ]
+
+[[package]]
+name = "user-ipc-a"
+version = "0.1.0"
+dependencies = [
+ "libuser",
+]
+
+[[package]]
+name = "user-ipc-b"
+version = "0.1.0"
+dependencies = [
+ "libuser",
+]

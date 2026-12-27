@@ -5,7 +5,7 @@
 - 文档：`docs/DEVELOPMENT.md` v0.3（已按新方向重写）；决策记录：`docs/DECISIONS.md`
 - 上次更新日期：2026-12-27
 - 项目名：plainkernel
-- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0、G1、G2（任务、调度与用户态）已完成并通过验收**，下一步是 **G3：同步 IPC 与能力**
+- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0、G1、G2、G3（同步 IPC 与能力）已完成并通过验收**，下一步是 **G4：用户态串口服务与中断**
 - 旧路线（RISC-V）M0、M1 已完成，保留为历史（见下）；旧 M2–M8 排期作废
 - 交接文档：`docs/HANDOFF.md`
 - **新目标（2026-12-27 晚，用户确认）**：连续自动推进 G2–G12（去掉 x86_64 移植和图形界面，**做多核 SMP**），全部功能完成后做**第一个发行镜像 PlainOS v0.01**（arm64）。用户授权：每个里程碑做完直接汇报、**不用等确认**；验收用日志+命令，争取画面演示；遇到拿不准的可以再问（已问完两轮）。
@@ -85,6 +85,21 @@
 - [x] QEMU 验收：`sh /mnt/d/plain/tools/run-g2.sh` → **通过**；输出 A/B 交替 3 轮（`user A: hello` / `user B: hello` ×3），`user A: exit`、`user B: exit`，`context switches: 13`，`all user tasks exited`，`g2 ok`，退出码 0；日志 `logs/g2-qemu.log`、`logs/g2-run.log`
 - [x] 宿主测试：16 passed；`git` 仓库已建（`91ed5fd` 初始提交，G2 提交在下一条）
 - 备注：G1 的定时器周期从 100 ms 改为 10 ms（`TICK_DIVISOR=100`），G1 标记仍通过；G2 输出里保留了 G1 全部标记
+- [x] G2 独立只读审查（子智能体 `g2-reviewer`，模型 glm-5.3-flash）：结论「通过，有非阻塞问题」。已修：debug_write 加页表映射校验（防未映射指针把内核带崩）、ELF 加载器加固（W+X 段拒绝、段共享页拒绝、entry 检查、溢出检查）、`switch_address_space` 补 `dsb ish`、任务槽可复用 Exited、`run-g2.sh` 过期清单补全、文档状态修正
+
+### G3：同步 IPC 与能力（通过，2026-12-27）
+
+- [x] `kernel-arm64/src/ipc.rs`：端点表（16 个）、每任务句柄表（16 项，句柄 0 保留）、权限位；同步 IPC 状态机（receiver / pending_call / caller）
+- [x] 系统调用（编号按 docs 21.2）：6 handle_duplicate、7 handle_close、8 endpoint_create、9 ipc_call、10 ipc_receive、11 ipc_reply
+- [x] `task.rs`：新增 Blocked 状态；Task 增加句柄表与 IPC 内核缓冲（发送/收件箱/回复各 256 B）；`on_resume` 把结果/数据写回用户；任务槽可复用 Exited；`finish()` 进入 G3 阶段
+- [x] 超时：`timer::on_interrupt` → `ipc::on_tick(now)` 扫描 Blocked 任务，到期唤醒并返回 `TimedOut(6)`；所有任务都 Blocked 时 `wfi` 等定时器
+- [x] 对端退出：`task::exit_current` → `ipc::on_task_exit`，唤醒等待者返回 `PeerClosed(7)`，清端点队列
+- [x] 校验：`pagetable::user_range_mapped()`（逐页查页表）用于 debug_write 与所有 IPC 缓冲区；非法句柄 → 2，非法长度 → 5，非法参数 → 1
+- [x] 用户程序 `user/ipc-a`、`user/ipc-b`：ping-pong、非法句柄、非法长度、超时、对端退出、句柄复制/关闭
+- [x] `tools/run-g3.sh`：G1/G2 旧标记不回归 + 14 个 G3 标记 + 5 条反向 + 退出码
+- [x] QEMU 验收：`sh /mnt/d/plain/tools/run-g3.sh` → **通过**，QEMU 退出码 0，日志 `logs/g3-qemu.log`、`logs/g3-run.log`
+- [x] 输出要点：`ipc B: got ping` → `ipc B: replied pong` → `ipc A: got pong` → `ipc A: invalid handle ok` → `ipc A: invalid length ok` → `ipc A: timeout ok` → `ipc B: got ep2 message` → `ipc B: exit` → `ipc A: peer closed ok` → `ipc A: handle dup/close ok` → `g3 context switches: 18` → `g3 ok`
+- 备注：G2 的 hello 演示在 G3 流程里仍然跑（阶段 0），所以 `run-g3.sh` 同时校验 G1/G2 标记不回归；G3 阶段结束后才打印 `g3 ok`
 
 ---
 
@@ -156,6 +171,6 @@
 
 - [x] G0：arm64 环境与最小启动（通过，日志 `logs/g0-qemu.log`）
 - [x] G1：arm64 内存、异常与定时器（通过，日志 `logs/g1-qemu.log`）
-- [ ] G2：任务、调度与用户态
-- [ ] G3：同步 IPC 与能力（第一个可演示成果）
+- [x] G2：任务、调度与用户态
+- [x] G3：同步 IPC 与能力（第一个可演示成果）
 - [ ] G4–G12：见 `docs/DEVELOPMENT.md` 第 15 章

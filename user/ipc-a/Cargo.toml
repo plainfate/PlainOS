@@ -1,0 +1,12 @@
+[package]
+name = "user-ipc-a"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "user-ipc-a"
+path = "src/main.rs"
+
+[dependencies]
+libuser = { path = "../../libuser" }

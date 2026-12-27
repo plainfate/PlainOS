@@ -15,6 +15,9 @@ pub enum ElfError {
     NotAArch64,
     BadProgramHeaders,
     NoLoadableSegments,
+    WritableExecutable,
+    Overlap,
+    BadEntry,
 }
 
 impl ElfError {
@@ -27,6 +30,9 @@ impl ElfError {
             ElfError::NotAArch64 => "not aarch64 (EM_AARCH64=183)",
             ElfError::BadProgramHeaders => "bad program headers",
             ElfError::NoLoadableSegments => "no PT_LOAD segments",
+            ElfError::WritableExecutable => "segment is both writable and executable",
+            ElfError::Overlap => "PT_LOAD segments overlap on the same page",
+            ElfError::BadEntry => "entry point not inside a loaded segment",
         }
     }
 }
@@ -75,6 +81,7 @@ pub fn load(l0: usize, data: &[u8]) -> Result<usize, ElfError> {
     }
 
     let mut loaded = 0usize;
+    let mut entry_ok = false;
     for i in 0..phnum {
         let ph = phoff + i * phentsize;
         let p_type = u32le(data, ph);
@@ -90,8 +97,19 @@ pub fn load(l0: usize, data: &[u8]) -> Result<usize, ElfError> {
         if p_memsz == 0 {
             continue;
         }
+        if (p_flags & PF_W != 0) && (p_flags & PF_X != 0) {
+            // 不允许可写又可执行的段（W^X）
+            return Err(ElfError::WritableExecutable);
+        }
         if p_offset.checked_add(p_filesz).map_or(true, |e| e > data.len()) {
             return Err(ElfError::BadProgramHeaders);
+        }
+        let seg_end = match p_vaddr.checked_add(p_memsz) {
+            Some(e) => e,
+            None => return Err(ElfError::BadProgramHeaders),
+        };
+        if entry >= p_vaddr && entry < seg_end {
+            entry_ok = true;
         }
 
         let flags = if p_flags & PF_X != 0 {
@@ -103,9 +121,16 @@ pub fn load(l0: usize, data: &[u8]) -> Result<usize, ElfError> {
         };
 
         let page_start = p_vaddr & !0xfff;
-        let page_end = (p_vaddr + p_memsz + 0xfff) & !0xfff;
+        let page_end = match seg_end.checked_add(0xfff) {
+            Some(e) => e & !0xfff,
+            None => return Err(ElfError::BadProgramHeaders),
+        };
         let mut va = page_start;
         while va < page_end {
+            if pagetable::user_page_mapped(l0, va) {
+                // 两个段落在同一页上：权限会打架，拒绝
+                return Err(ElfError::Overlap);
+            }
             let pa = pagetable::alloc_user_page();
             // 这一段文件内容在这个页里的部分
             let copy_from = core::cmp::max(va, p_vaddr);
@@ -126,6 +151,9 @@ pub fn load(l0: usize, data: &[u8]) -> Result<usize, ElfError> {
 
     if loaded == 0 {
         return Err(ElfError::NoLoadableSegments);
+    }
+    if !entry_ok {
+        return Err(ElfError::BadEntry);
     }
     Ok(entry)
 }
