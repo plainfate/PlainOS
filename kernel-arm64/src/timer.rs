@@ -1,4 +1,4 @@
-//! ARM 通用定时器（EL1 物理定时器）与中断计数（G1）。
+//! ARM 通用定时器（EL1 物理定时器）与中断计数（G1；G2 起 10 ms 时间片）。
 //!
 //! QEMU virt 上定时器中断号是 INTID 30（见 gic.rs）。
 
@@ -9,6 +9,8 @@ use crate::console;
 
 /// 已经收到的定时器中断次数。
 static TICKS: AtomicU64 = AtomicU64::new(0);
+/// 时间片：频率的 1/100（62.5 MHz → 10 ms）。
+const TICK_DIVISOR: u64 = 100;
 
 fn cntfrq() -> u64 {
     let v: u64;
@@ -17,14 +19,14 @@ fn cntfrq() -> u64 {
     v
 }
 
-/// 配置定时器：每 100 ms 一次中断。
+/// 配置定时器：每 10 ms 一次中断（G2 起作为调度时间片）。
 pub fn init() {
     let freq = cntfrq();
     if freq == 0 {
         console::write_line("timer: CNTFRQ_EL0 is 0 (unexpected)");
         console::exit_failure(1);
     }
-    let interval = freq / 10; // 100 ms
+    let interval = freq / TICK_DIVISOR;
     console::write_bytes(b"timer: frequency ");
     console::write_u64(freq);
     console::write_bytes(b" Hz, interval ");
@@ -43,7 +45,7 @@ pub fn init() {
 /// 定时器中断处理：重新装填定时器并计数。
 pub fn on_interrupt() {
     let freq = cntfrq();
-    let interval = freq / 10;
+    let interval = freq / TICK_DIVISOR;
     // SAFETY: 在 IRQ 处理程序里写定时器寄存器。
     unsafe {
         asm!("msr cntp_tval_el0, {0}", in(reg) interval, options(nostack, nomem));

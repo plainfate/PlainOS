@@ -1,18 +1,23 @@
-//! plainkernel arm64 内核（G1：内存、异常与定时器）。
+//! plainkernel arm64 内核（G2：任务、调度与用户态）。
 //!
 //! G1 在 G0（arm64 最小启动）的基础上增加：
 //! - 物理页帧分配器（复用 `plainmm`）初始化与自检；
 //! - arm64 页表（4 KiB 页、4 级页表）与 MMU，按段设置权限（W^X）；
 //! - 异常向量（`VBAR_EL1`）：受控断点与受控缺页测试；
 //! - GICv2 + 通用定时器中断。
-//! 还没有多任务、用户态、IPC 等（G2、G3 再做）。
+//! G2 增加：任务控制块、内核栈、上下文切换、轮转调度、每任务地址空间、
+//! EL0 用户态、svc 系统调用入口、静态 ELF 加载、libuser 最小版。
+//! 还没有 IPC 等（G3 再做）。
 
 #![no_std]
 #![no_main]
 
 mod console;
+mod elf;
 mod gic;
 mod mm;
+mod syscall;
+mod task;
 mod timer;
 mod trap;
 
@@ -91,7 +96,7 @@ fn current_el() -> u64 {
 #[no_mangle]
 pub extern "C" fn kernel_main() -> ! {
     console::write_line("hello world");
-    console::write_line("plainkernel: arm64 G1 (memory, exceptions, timer)");
+    console::write_line("plainkernel: arm64 G2 (tasks, scheduler, user mode)");
     console::write_bytes(b"boot exception level: ");
     console::write_u64(current_el());
     console::write_bytes(b"\n");
@@ -132,8 +137,21 @@ pub extern "C" fn kernel_main() -> ! {
     console::write_line("timer: irq ok");
 
     console::write_line("g1 ok");
-    console::exit_success();
+
+    // 7. G2：创建两个用户态任务，轮转调度它们（用户程序内嵌在核心里）
+    task::init();
+    let _a = task::create_user_task(USER_HELLO_A, "A");
+    let _b = task::create_user_task(USER_HELLO_B, "B");
+    console::write_line("tasks: created 2 user tasks");
+    task::start();
 }
+
+/// 用户程序 A（静态 aarch64 ELF，由 tools/build-kernel-arm64.sh 先构建）。
+static USER_HELLO_A: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-hello-a");
+/// 用户程序 B。
+static USER_HELLO_B: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-hello-b");
 
 /// 发生 panic 时输出原因并让 QEMU 以失败码退出，避免带着损坏状态继续运行。
 #[panic_handler]

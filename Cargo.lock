@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "libuser"
+version = "0.1.0"
+
+[[package]]
 name = "plainkernel"
 version = "0.1.0"
 dependencies = [
@@ -19,3 +23,17 @@ dependencies = [
 [[package]]
 name = "plainmm"
 version = "0.1.0"
+
+[[package]]
+name = "user-hello-a"
+version = "0.1.0"
+dependencies = [
+ "libuser",
+]
+
+[[package]]
+name = "user-hello-b"
+version = "0.1.0"
+dependencies = [
+ "libuser",
+]

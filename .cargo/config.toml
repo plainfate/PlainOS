@@ -10,10 +10,10 @@ rustflags = [
   "-C", "link-arg=--no-relax",
 ]
 
-# 内核（arm64 裸机）构建参数（G0 起的新路线）
+# arm64 裸机（内核与用户程序共用）构建参数
+# 链接脚本改由各 crate 的 build.rs 传（内核用 kernel-arm64/linker.ld，用户程序用 user/user.ld）
 [target.aarch64-unknown-none]
 rustflags = [
-  "-C", "link-arg=-Tkernel-arm64/linker.ld",
   "-C", "relocation-model=static",
 ]
 

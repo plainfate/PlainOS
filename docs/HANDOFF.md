@@ -1,7 +1,7 @@
 # plainkernel 交接文档
 
 > 交接日期：2026-12-27  
-> 当前阶段：**方向已更正为“通用微内核”（arm64 先行、x86_64 随后，长期目标是运行现成的 Linux 程序）**；文档 v0.3；**G0、G1 已完成并通过验收**，下一步是 **G2：任务、调度与用户态**  
+> 当前阶段：**方向已更正为“通用微内核”（arm64 先行、x86_64 随后，长期目标是运行现成的 Linux 程序）**；文档 v0.3；**G0、G1、G2 已完成并通过验收**，下一步是 **G3：同步 IPC 与能力**  
 > 读者：接手本项目的下一位模型 / 开发者  
 > 配套文档：`docs/DEVELOPMENT.md`（v0.3，27 章 + 附录）、`docs/DECISIONS.md`（已确认决策 D-001 至 D-007）、`PROGRESS.md`（进度与验证记录）
 
@@ -27,9 +27,9 @@
 | 目标架构 | **arm64 先行，x86_64 随后**（QEMU 模拟器） |
 | 长期目标 | 能运行现成的 Linux 程序（用户态兼容层 + 三项加速） |
 | 已完成（旧 RISC-V 路线） | M0（最小启动）、M1（内存与异常基础），16 宿主测试通过，QEMU 9 标记通过 |
-| 已完成（新 arm64 路线） | **G0：arm64 最小启动**；**G1：arm64 内存、异常与定时器**（帧分配器、页表+MMU/W^X、异常向量、GIC+定时器中断） |
-| 当前正在做 | 无（G1 刚完成，等下一步确认） |
-| 下一步 | **G2：任务、调度与用户态**（arm64） |
+| 已完成（新 arm64 路线） | **G0**、**G1**、**G2：任务、调度与用户态**（任务表、内核栈、上下文切换、轮转调度、每任务地址空间、EL0、svc 系统调用、libuser、ELF 加载） |
+| 当前正在做 | 自动推进中（用户授权不等确认）；当前 G3 |
+| 下一步 | **G3：同步 IPC 与能力**（arm64） |
 | 旧路线状态 | M0、M1 记录保留；旧 M2 及以后排期作废；RISC-V 专用代码先保留，不再作为验收对象 |
 
 ### 验证结果（旧 RISC-V 路线，交接时实测，仍可复现）
@@ -39,7 +39,7 @@
 - 日志：`logs/m1-qemu.log`
 - M1 独立审查：子智能体 `m1-reviewer` 发现 1 条阻塞问题，已修复，复验结论「通过」
 
-新路线（arm64）**G0、G1 已通过**：G1 日志 `logs/g1-qemu.log` 出现 11 个标记（`hello world` … `g1 ok`），反向检查 3 条正常，QEMU 退出码 0；宿主测试 16 passed（`plainmm`）。G0 日志 `logs/g0-qemu.log` 保留作历史。
+新路线（arm64）**G0、G1、G2 已通过**：G2 日志 `logs/g2-qemu.log`（19 个标记 + 反向检查 + 用户输出次数），`context switches: 13`，`g2 ok`，QEMU 退出码 0；宿主测试 16 passed（`plainmm`）。G0、G1 日志保留作历史。
 
 ---
 
@@ -59,11 +59,11 @@
 & 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-m1.sh
 ```
 
-### 新路线（arm64）验证命令（G1 已通过）
+### 新路线（arm64）验证命令（G2 已通过）
 
 ```powershell
 & 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/build-kernel-arm64.sh
-& 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g1.sh
+& 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g2.sh
 ```
 
 环境已装好：Rust 目标 `aarch64-unknown-none`；`qemu-system-aarch64` 11.0.5；脚本 `tools/g0-install.sh`。
@@ -126,7 +126,7 @@ D:\plain\
 │       └── mm/
 │           ├── mod.rs
 │           └── pagetable.rs
-├── kernel-arm64/              # 新路线 arm64 内核（G1：内存、异常与定时器）
+├── kernel-arm64/              # 新路线 arm64 内核（G2：任务、调度与用户态）
 │   ├── Cargo.toml             # 包名 plainkernel-aarch64
 │   ├── linker.ld              # BASE_ADDRESS = 0x40080000
 │   └── src/
@@ -135,9 +135,15 @@ D:\plain\
 │       ├── trap.rs            # VBAR_EL1 异常向量、TrapFrame、BRK/数据异常/IRQ
 │       ├── gic.rs             # GICv2 最小驱动（INTID 30 定时器中断）
 │       ├── timer.rs           # ARM 通用定时器（100 ms 中断）
+│       ├── task.rs            # 任务表、内核栈、轮转调度、地址空间切换
+│       ├── elf.rs             # ELF64/AArch64 静态加载器
+│       ├── syscall.rs         # svc 系统调用分发（debug_write/task_exit/task_yield）
+│       ├── build.rs           # 传 -Tkernel-arm64/linker.ld
 │       └── mm/
 │           ├── mod.rs         # 页帧分配器（复用 plainmm）
 │           └── pagetable.rs   # arm64 4 级页表、MMU、W^X 自检
+├── libuser/                   # 用户态运行时（G2 最小版：syscall 封装、_start、panic）
+├── user/                      # 用户程序（hello-a、hello-b）与 user.ld
 ├── plainmm/                   # 纯逻辑库（可复用）
 │   └── src/
 │       ├── lib.rs
@@ -153,6 +159,7 @@ D:\plain\
 │   ├── build-kernel-arm64.sh  # G0 arm64 构建
 │   ├── run-g0.sh              # G0 验收（QEMU aarch64）
 │   ├── run-g1.sh              # G1 验收（QEMU aarch64）
+│   ├── run-g2.sh              # G2 验收（QEMU aarch64）
 │   ├── g1-env-probe.sh        # G1 环境探测（dump DTB）
 │   ├── dtb-dump.py            # DTB 简易解析（G1 探测用）
 │   ├── setup-alpine-mirror.sh
@@ -163,11 +170,13 @@ D:\plain\
 │   ├── g0-qemu.log            # G0 验收日志（历史）
 │   ├── g0-run.log
 │   ├── g1-qemu.log            # G1 验收日志
-│   └── g1-run.log
+│   ├── g1-run.log
+│   ├── g2-qemu.log            # G2 验收日志
+│   └── g2-run.log
 └── target/                    # 构建产物（不必提交）
 ```
 
-新路线（arm64）已有 G0、G1 的代码（`kernel-arm64/`）。
+新路线（arm64）已有 G0、G1、G2 的代码（`kernel-arm64/`、`libuser/`、`user/`）。
 
 ---
 
@@ -202,14 +211,15 @@ D:\plain\
 - 教训：压缩指令下 `ebreak` 长度判断（低 2 位 `0b11` 才是 4 字节）——RISC-V 专用。
 - 教训（通用）：验收脚本“正向标记 + 反向断言 + 退出码”；构建失败后不要跑旧二进制。
 
-### 5.4 新路线（arm64）已完成 G0、G1
+### 5.4 新路线（arm64）已完成 G0、G1、G2
 
 见 `docs/DEVELOPMENT.md` 第 15 章 G 系列。
 
 - **G0**：QEMU `virt`（cortex-a72）+ `-kernel` 加载 ELF，入口 `0x40080000`，PL011 UART 输出，semihosting `SYS_EXIT` 退出（x0=0x18，x1 指向参数块 `[0x20026, exit_status]`）。
 - **G1**（2026-12-27 通过）：`kernel-arm64/src/mm/`（复用 `plainmm::FrameAllocator`，128 MiB=32768 页，保留内核 152 页，空闲 32616 页）；arm64 4 级页表、4 KiB 页、48 位 VA，恒等映射 128 MiB RAM（.text 只读可执行 / .rodata 只读 / 其余 RW XN）＋ GIC/UART 用 2 MiB 块 Device-nGnRnE；`VBAR_EL1` 异常向量；BRK 跳过、数据异常受控恢复、W^X 写保护自检；GICv2（GICD 0x08000000 / GICC 0x08010000）＋ 通用定时器（62.5 MHz，100 ms，INTID 30），`wfi` 等到 3 次 tick。日志 `logs/g1-qemu.log`。
 - 实测：`boot exception level: 1`（QEMU 直接以 EL1 启动；代码仍保留 EL2→EL1 分支）。
-- **下一步 G2**：任务对象、内核栈、上下文切换、轮转调度、EL0 用户态、系统调用入口（`svc #0`）、libuser 最小版。
+- **G2**（2026-12-27 通过）：任务表 8 槽、每任务 16 KiB 内核栈（静态数组）、TrapFrame 现场、轮转调度（10 ms 时间片）、每任务 L0（复制内核 L0[0] 共享恒等映射，用户区从 0x8000000000 = L0[1] 起）、ELF64 静态加载、EL0 用户态、`svc #0` 系统调用（debug_write/task_exit/task_yield）、libuser、两个用户程序 A/B 交替输出 3 轮后退出（`context switches: 13`）。日志 `logs/g2-qemu.log`。
+- **下一步 G3**：句柄表、端点、同步 IPC、超时、错误路径、A/B 测试程序。
 - **G1 独立审查**（子智能体 `g1-reviewer`，只读）：通过，0 阻塞；非阻塞建议已处理。**已知限制**：`-kernel` 启动时 QEMU 直接进 EL1，EL2→EL1 分支未实测；用 `-machine virt,virtualization=on` 从 EL2 进入时，能打印到 `timer: frequency...` 但 EL1 定时器 IRQ 没送达，G2/SMP 前要补测并核对 `CNTHCTL_EL2/HCR_EL2` 与 GIC 分组/路由。
 
 ---
@@ -245,12 +255,12 @@ D:\plain\
 
 ---
 
-## 7. 下一步：G2（任务、调度与用户态，arm64）
+## 7. 下一步：G3（同步 IPC 与能力，arm64）
 
-1. 任务控制块、状态机、内核栈、上下文切换、轮转调度。
-2. 每任务独立地址空间（用户页表）、EL0 用户态、`svc #0` 系统调用入口。
-3. libuser 最小版；用户程序能发起系统调用并返回。
-4. 之后按 G3 推进（句柄表、端点、同步 IPC）。
+1. 对象与句柄表（每任务句柄表、权限位）。
+2. 端点、同步消息（ipc_call / ipc_receive / ipc_reply）、阻塞与唤醒。
+3. 超时、对端退出、非法句柄等错误路径。
+4. A/B 测试程序完成一次请求-回复（第一个可演示成果）。
 
 **待决事项**（详见 `docs/DEVELOPMENT.md` 第 17 章）：arm64 启动方式（UEFI 固件 vs QEMU 直接加载）、x86_64 移植时间（暂定 G8）、Linux 兼容层先支持哪些程序、热路径白名单（等测量数据）等。
 
@@ -281,7 +291,7 @@ D:\plain\
 ## 9. 给接手者的开工清单
 
 1. 读 `docs/DEVELOPMENT.md` 第 1–3 章（目标与架构）、第 15 章（G 系列里程碑）、第 26 章（远期）、第 27 章（Linux 兼容层设计）、附录 A（旧路线），以及 `PROGRESS.md`、`docs/DECISIONS.md`。
-2. G0、G1 已完成（`logs/g1-qemu.log`）。下一步 G2：任务、调度与用户态。
+2. G0、G1、G2 已完成（`logs/g2-qemu.log`）。下一步 G3：同步 IPC 与能力。
 3. 新路线环境已装好：`aarch64-unknown-none` 目标、`qemu-system-aarch64`。
 4. 每阶段更新 `PROGRESS.md`；决策写 `docs/DECISIONS.md`。
 5. 做完一个里程碑后找独立审查子智能体只读审查（每个模型最多一个子智能体），再请项目所有者按步骤验收。
@@ -290,14 +300,14 @@ D:\plain\
 
 ## 10. 关键命令速查
 
-### 新路线（arm64，G1）
+### 新路线（arm64，G2）
 
 ```powershell
 # 构建 arm64 内核
 & 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/build-kernel-arm64.sh
 
-# G1 验收
-& 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g1.sh
+# G2 验收
+& 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g2.sh
 
 # G0 冒烟测试（只查 hello world + 退出码）
 & 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g0.sh
@@ -323,7 +333,7 @@ wsl -d Alpine-3.24.1
 
 ## 11. 当前未决事项（接手后可以问用户）
 
-1. 是否现在开始 G2（arm64 任务、调度与用户态）？
+1. （用户已授权自动推进，不用问）下一步 G3：同步 IPC 与能力。
 2. Linux 兼容层先支持哪些程序、哪些系统调用？
 3. 多核 SMP 的位置（暂定 G7）、x86_64 移植时间（暂定 G8）。
 4. 图形界面、多用户、持久化文件系统何时开始（暂定 G12 以后）。

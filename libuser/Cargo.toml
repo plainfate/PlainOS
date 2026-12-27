@@ -1,0 +1,6 @@
+[package]
+name = "libuser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "plainkernel 用户态运行时库（G2 最小版）：系统调用封装"

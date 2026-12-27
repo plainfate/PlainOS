@@ -61,11 +61,11 @@ vectors:
     .balign 0x80
     b trap_bad_entry
 
-    // Lower EL using AArch64（用户态，G2 再做）
+    // Lower EL using AArch64（用户态：G2）
     .balign 0x80
-    b trap_bad_entry
+    b el0_sync_entry
     .balign 0x80
-    b trap_bad_entry
+    b el0_irq_entry
     .balign 0x80
     b trap_bad_entry
     .balign 0x80
@@ -154,6 +154,29 @@ el1_irq_entry:
 trap_bad_entry:
     SAVE_REGS
     bl trap_bad_handler
+    RESTORE_REGS
+
+    // 用户态（EL0）同步异常：svc 系统调用或用户异常
+    .balign 4
+el0_sync_entry:
+    SAVE_REGS
+    bl el0_sync_handler
+    mov sp, x0
+    RESTORE_REGS
+
+    // 用户态 IRQ：定时器抢占 → 调度
+    .balign 4
+el0_irq_entry:
+    SAVE_REGS
+    bl el0_irq_handler
+    mov sp, x0
+    RESTORE_REGS
+
+    // 第一次进入用户态：x0 = TrapFrame 指针（G2 task::start 调用）
+    .balign 4
+    .global trap_enter
+trap_enter:
+    mov sp, x0
     RESTORE_REGS
     "#
 );
@@ -245,4 +268,54 @@ pub extern "C" fn trap_bad_handler(frame: &mut TrapFrame) -> ! {
     let far = read_far();
     print_diag("unexpected exception (bad vector)", esr, far, frame.elr);
     console::exit_failure(1);
+}
+
+// ---------------------------------------------------------------------------
+// G2：用户态（EL0）异常处理
+// ---------------------------------------------------------------------------
+
+extern "C" {
+    /// 汇编里：把 sp 设为给定 TrapFrame 并恢复现场 eret（不返回）。
+    pub fn trap_enter(frame: *mut TrapFrame) -> !;
+}
+
+/// 进入给定 TrapFrame 对应的任务（第一次进入用户态用）。
+pub fn enter_frame(frame: *mut TrapFrame) -> ! {
+    // SAFETY: 调用者保证 frame 指向一个有效的 TrapFrame。
+    unsafe { trap_enter(frame) }
+}
+
+/// EL0 同步异常：svc 系统调用，或用户程序自己出错。
+#[no_mangle]
+pub extern "C" fn el0_sync_handler(frame: *mut TrapFrame) -> *mut TrapFrame {
+    // SAFETY: frame 是 SAVE_REGS 刚在当前任务内核栈上建好的 TrapFrame。
+    let f = unsafe { &mut *frame };
+    let esr = read_esr();
+    let ec = (esr >> 26) & 0x3f;
+
+    match ec {
+        // SVC from AArch64：系统调用
+        0x15 => {
+            if crate::syscall::handle(f) {
+                crate::task::schedule(frame)
+            } else {
+                frame
+            }
+        }
+        _ => {
+            print_diag("user exception", esr, read_far(), f.elr);
+            console::write_bytes(b"user task fault: ");
+            console::write_line(crate::task::current_name());
+            crate::task::exit_current();
+            crate::task::schedule(frame)
+        }
+    }
+}
+
+/// EL0 IRQ：处理中断后轮转调度（时间片抢占）。
+#[no_mangle]
+pub extern "C" fn el0_irq_handler(frame: *mut TrapFrame) -> *mut TrapFrame {
+    IRQ_COUNT.fetch_add(1, Ordering::SeqCst);
+    crate::gic::handle_irq();
+    crate::task::schedule(frame)
 }

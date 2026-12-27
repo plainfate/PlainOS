@@ -1,0 +1,65 @@
+--- 启动 QEMU（G2，arm64）---
+内核产物 sha256: 880ce0104e3d46f25ff67f7e6dc1a7b37568dfe2ca776543199bbfbcf91ed77f
+QEMU 退出码: 0
+--- 检查标记 ---
+  [OK] hello world
+  [OK] frame allocator: initialized
+  [OK] frame allocator: selftest ok
+  [OK] trap vector: installed
+  [OK] paging: enabled (arm64, 4KiB, 4-level)
+  [OK] trap: breakpoint ok
+  [OK] trap: page fault caught
+  [OK] page fault test: ok
+  [OK] wx: text write blocked
+  [OK] timer: irq ok
+  [OK] g1 ok
+  [OK] tasks: created 2 user tasks
+  [OK] tasks: switching to user mode
+  [OK] user A: hello
+  [OK] user B: hello
+  [OK] user A: exit
+  [OK] user B: exit
+  [OK] all user tasks exited
+  [OK] g2 ok
+--- 反向检查：不应出现故障标记 ---
+  [未出现，正常] kernel panic
+  [未出现，正常] unexpected
+  [未出现，正常] FAILED
+  [未出现，正常] user panic
+  [未出现，正常] user task fault
+--- 检查用户程序输出次数 ---
+  user A: hello 出现 3 次
+  user B: hello 出现 3 次
+--- 内核输出 ---
+hello world
+plainkernel: arm64 G2 (tasks, scheduler, user mode)
+boot exception level: 1
+frame allocator: initialized
+frame allocator: selftest ok
+trap vector: installed
+paging: enabled (arm64, 4KiB, 4-level)
+trap: breakpoint ok
+trap: page fault caught
+page fault test: ok
+trap: page fault caught
+wx: text write blocked
+timer: frequency 62500000 Hz, interval 625000 ticks
+timer: ticks = 4
+timer: irq ok
+g1 ok
+task: created A (slot 0, entry 0x8000000000)
+task: created B (slot 1, entry 0x8000000000)
+tasks: created 2 user tasks
+tasks: switching to user mode
+user A: hello
+user B: hello
+user A: hello
+user B: hello
+user A: hello
+user B: hello
+user A: exit
+user B: exit
+context switches: 13
+all user tasks exited
+g2 ok
+G2 验收：通过

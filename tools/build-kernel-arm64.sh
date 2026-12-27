@@ -1,5 +1,5 @@
 #!/bin/sh
-# 构建 plainkernel arm64 内核（G0：arm64 最小启动）。
+# 构建 plainkernel arm64 内核 + 内嵌的用户程序（G2 起）。
 # 必须在工作区根目录、以支持固定版本的工具链执行。
 set -eu
 
@@ -10,6 +10,9 @@ echo "--- 工具链 ---"
 rustc --version
 rustup show active-toolchain
 rustup target list --installed | grep aarch64-unknown-none
+
+echo "--- 构建用户程序（release，arm64）---"
+cargo build --release --target aarch64-unknown-none -p user-hello-a -p user-hello-b
 
 echo "--- 构建内核（release，arm64）---"
 cargo build --release --target aarch64-unknown-none -p plainkernel-aarch64

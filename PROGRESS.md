@@ -5,7 +5,7 @@
 - 文档：`docs/DEVELOPMENT.md` v0.3（已按新方向重写）；决策记录：`docs/DECISIONS.md`
 - 上次更新日期：2026-12-27
 - 项目名：plainkernel
-- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0（arm64 最小启动）、G1（内存、异常与定时器）已完成并通过验收**，下一步是 **G2：任务、调度与用户态**
+- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0、G1、G2（任务、调度与用户态）已完成并通过验收**，下一步是 **G3：同步 IPC 与能力**
 - 旧路线（RISC-V）M0、M1 已完成，保留为历史（见下）；旧 M2–M8 排期作废
 - 交接文档：`docs/HANDOFF.md`
 - **新目标（2026-12-27 晚，用户确认）**：连续自动推进 G2–G12（去掉 x86_64 移植和图形界面，**做多核 SMP**），全部功能完成后做**第一个发行镜像 PlainOS v0.01**（arm64）。用户授权：每个里程碑做完直接汇报、**不用等确认**；验收用日志+命令，争取画面演示；遇到拿不准的可以再问（已问完两轮）。
@@ -71,6 +71,20 @@
 - [x] G1 独立只读审查（子智能体 `g1-reviewer`）：结论「通过，0 条阻塞问题」；已处理非阻塞建议：`TG0=4 KiB` 注释与显式 0 值、GIC IAR/EOIR 加 spurious 判断与循环、`run-g1.sh`/`run-g0.sh` 过期文件清单补全、ELF ALLOC 段检查 `tools/elf-alloc-check.py`（替代 `--orphan-handling=error`：rust-lld 会因 `.debug_*`/`.symtab` 等非 ALLOC 内部段报错，已回退）、文档措辞同步
 - **G1 已知限制（审查发现）**：`-kernel` 启动时 QEMU 直接进 EL1（`boot exception level: 1`），EL2→EL1 分支未在验收中实测；用 `-machine virt,virtualization=on` 强制从 EL2 进入时，内核能到 EL1 并打印 `hello world` 等标记，但配置定时器后卡在 `timer: frequency...`（EL1 定时器 IRQ 没有送达）。EL2 路径要在 G2/SMP 之前补测并核对 `CNTHCTL_EL2/HCR_EL2` 与 GIC 分组/路由
 - 审查提醒（以后）：缺页/W^X 自检用的是受控恢复钩子，不是通用缺页处理；G2 起要补 EL0 异常（EC=0x24 数据异常、0x20 指令异常等）与更多权限用例（写 .rodata、数据页执行）
+
+### G2：任务、调度与用户态（通过，2026-12-27）
+
+- [x] `kernel-arm64/src/task.rs`：任务表（8 槽）、状态（Unused/Ready/Running/Exited）、内核栈（每任务 16 KiB，静态数组）、轮转调度、`schedule()` 保存/恢复 TrapFrame、切 TTBR0 + TLB 失效、全部退出时收尾
+- [x] 每任务独立地址空间：`pagetable::new_user_address_space()`（新 L0，复制内核 L0[0] 共享恒等映射）、`map_user_page()`、`USER_BASE = 0x8000000000`（512 GiB，L0[1]）、用户页权限 RX/RO/RW（PXN=1，UXN 按需）
+- [x] `kernel-arm64/src/elf.rs`：ELF64/AArch64 静态加载器（PT_LOAD → 4 KiB 页、按 PF_X/PF_W 设权限、BSS 清零）
+- [x] `kernel-arm64/src/syscall.rs`：`svc #0` 分发（x8 号、x0–x5 参数）；0 debug_write、1 task_exit、2 task_yield；参数边界检查
+- [x] `trap.rs`：新增 EL0 同步/IRQ 向量入口；SVC 分发；用户异常 → 打印并杀任务；EL0 IRQ → 计时后调度（10 ms 时间片）；`trap_enter` 首次进入用户态
+- [x] `libuser/` 最小运行时（syscall 封装、`_start`、panic）；`user/hello-a`、`user/hello-b` 两个用户程序；`user/user.ld` 用户链接脚本
+- [x] `.cargo/config.toml`：aarch64 只留 `relocation-model=static`；链接脚本改由 `kernel-arm64/build.rs` 与用户 crate 的 `build.rs` 分别传（`-T`）
+- [x] `tools/build-kernel-arm64.sh`：先构建用户程序再构建内核（用户 ELF 用 `include_bytes!` 内嵌）；新增 `tools/run-g2.sh`（19 个标记 + 5 条反向 + 用户输出次数 3 + 退出码）
+- [x] QEMU 验收：`sh /mnt/d/plain/tools/run-g2.sh` → **通过**；输出 A/B 交替 3 轮（`user A: hello` / `user B: hello` ×3），`user A: exit`、`user B: exit`，`context switches: 13`，`all user tasks exited`，`g2 ok`，退出码 0；日志 `logs/g2-qemu.log`、`logs/g2-run.log`
+- [x] 宿主测试：16 passed；`git` 仓库已建（`91ed5fd` 初始提交，G2 提交在下一条）
+- 备注：G1 的定时器周期从 100 ms 改为 10 ms（`TICK_DIVISOR=100`），G1 标记仍通过；G2 输出里保留了 G1 全部标记
 
 ---
 

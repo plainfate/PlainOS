@@ -10,10 +10,38 @@
 
 use core::arch::asm;
 use core::ptr::addr_of;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::console;
 use crate::mm::{self, RAM_BASE, RAM_SIZE};
 use plainmm::frame::PAGE_SIZE;
+
+/// 内核页表根（L0）的物理地址。任务地址空间要复制它的 L0[0]（共享内核映射）。
+static KERNEL_L0: AtomicUsize = AtomicUsize::new(0);
+
+/// 读内核页表根（G2 任务地址空间用）。
+pub fn kernel_l0() -> usize {
+    KERNEL_L0.load(Ordering::Relaxed)
+}
+
+/// 用户虚拟地址的起点：512 GiB → L0 索引 1（内核恒等映射占 L0[0]，互不冲突）。
+pub const USER_BASE: usize = 0x0000_0080_0000_0000;
+/// 用户地址空间大小（1 GiB，留给以后扩展）。
+pub const USER_SPACE_SIZE: usize = 0x4000_0000;
+/// 用户栈顶（在用户地址空间内，离 USER_BASE 256 MiB 处）。
+pub const USER_STACK_TOP: usize = USER_BASE + 0x1000_0000;
+
+/// 用户可读写（EL0 可访问）。
+const AP_USER_RW: u64 = 1 << 6;
+/// 用户只读（EL0 可读）。
+const AP_USER_RO: u64 = 3 << 6;
+
+/// 用户代码页：EL0 可执行、只读；EL1 不可执行（PXN=1）。
+pub const PAGE_USER_RX: u64 = AF | SH_INNER | ATTR_NORMAL | AP_USER_RO | PXN;
+/// 用户数据页：EL0 可读写、不可执行。
+pub const PAGE_USER_RW: u64 = AF | SH_INNER | ATTR_NORMAL | AP_USER_RW | PXN | UXN;
+/// 用户只读页：EL0 只读、不可执行。
+pub const PAGE_USER_RO: u64 = AF | SH_INNER | ATTR_NORMAL | AP_USER_RO | PXN | UXN;
 
 /// bits[1:0] = 0b11：L0–L2 是“表描述符”，L3 是“页描述符”。
 const DESC_TABLE_OR_PAGE: u64 = 3;
@@ -127,6 +155,9 @@ pub fn enable() {
             write_entry(l3, j, desc);
         }
     }
+
+    // 记下内核页表根：G2 给每个任务新建 L0 时要复制 L0[0]（共享内核恒等映射）
+    KERNEL_L0.store(l0, Ordering::Relaxed);
 
     // 5. 配置内存属性与地址翻译参数
     //    MAIR_EL1：Attr0 = 0x00（Device-nGnRnE），Attr1 = 0xFF（Normal WB）
@@ -246,4 +277,62 @@ pub fn write_protect_test() {
 #[allow(dead_code)]
 pub fn debug_entry(table: usize, index: usize) -> u64 {
     read_entry(table, index)
+}
+
+// ---------------------------------------------------------------------------
+// G2：每任务独立地址空间
+// ---------------------------------------------------------------------------
+
+/// 新建一个任务地址空间：分配新的 L0，并复制内核的 L0[0]（共享内核恒等映射）。
+/// 其余项为 0（用户地址从 `USER_BASE` = L0 索引 1 开始）。
+pub fn new_user_address_space() -> usize {
+    let l0 = alloc_zeroed_page();
+    write_entry(l0, 0, read_entry(kernel_l0(), 0));
+    l0
+}
+
+/// 取（或分配）下一级页表。
+fn next_table(table: usize, index: usize) -> usize {
+    let e = read_entry(table, index);
+    if (e & 3) == DESC_TABLE_OR_PAGE {
+        // 已是表描述符：低 48 位里取物理地址（4 KiB 对齐）
+        (e & 0x0000_FFFF_FFFF_F000) as usize
+    } else {
+        let next = alloc_zeroed_page();
+        write_entry(table, index, (next as u64) | DESC_TABLE_OR_PAGE);
+        next
+    }
+}
+
+/// 把用户页映射进任务的 L0 地址空间（4 KiB 页）。
+///
+/// 只允许 `USER_BASE` 起的用户区（L0 索引 ≥ 1）——L0[0] 是共享的内核恒等映射。
+pub fn map_user_page(l0: usize, va: usize, pa: usize, flags: u64) {
+    let i0 = (va >> 39) & 0x1ff;
+    let i1 = (va >> 30) & 0x1ff;
+    let i2 = (va >> 21) & 0x1ff;
+    let i3 = (va >> 12) & 0x1ff;
+    assert!(i0 != 0, "用户地址不能落在内核共享的 L0[0] 区间");
+
+    let l1 = next_table(l0, i0);
+    let l2 = next_table(l1, i1);
+    let l3 = next_table(l2, i2);
+    write_entry(l3, i3, (pa as u64) | flags | DESC_TABLE_OR_PAGE);
+}
+
+/// 判断一个用户地址范围是否落在用户区（只做边界检查；是否映射由页表决定）。
+pub fn user_range_ok(ptr: usize, len: usize) -> bool {
+    ptr >= USER_BASE
+        && ptr < USER_BASE + USER_SPACE_SIZE
+        && len <= USER_SPACE_SIZE
+        && ptr.checked_add(len).is_some_and(|end| end <= USER_BASE + USER_SPACE_SIZE)
+}
+
+/// 分配一个清零的用户页（物理页），返回物理地址。
+pub fn alloc_user_page() -> usize {
+    let pfn = mm::alloc_page().expect("用户页分配失败：物理页帧耗尽");
+    let pa = pfn << 12;
+    // SAFETY: pfn 来自页帧分配器，是 RAM 内 4 KiB 对齐的空闲页。
+    unsafe { core::ptr::write_bytes(pa as *mut u8, 0, PAGE_SIZE) };
+    pa
 }
