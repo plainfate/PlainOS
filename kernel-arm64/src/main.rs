@@ -170,6 +170,32 @@ static USER_SERIALD: &[u8] =
 static USER_SERIAL_CLIENT: &[u8] =
     include_bytes!("../../target/aarch64-unknown-none/release/user-serial-client");
 
+/// G5 内存文件系统服务。
+static USER_MEMFS: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-memfs");
+/// G5 内存文件系统客户端。
+static USER_MEMFS_CLIENT: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-memfs-client");
+
+/// G5 阶段：建端点、启动 memfs 和它的客户端。
+pub fn start_g5_phase() -> bool {
+    use task::HandleKind;
+
+    let ep = match ipc::create_endpoint() {
+        Some(e) => e,
+        None => return false,
+    };
+
+    let s = task::create_user_task(USER_MEMFS, "memfs");
+    task::handle_install(s, 1, HandleKind::Endpoint, ep, task::RIGHTS_ALL);
+
+    let c = task::create_user_task(USER_MEMFS_CLIENT, "memfs-client");
+    task::handle_install(c, 1, HandleKind::Endpoint, ep, task::RIGHTS_ALL);
+
+    console::write_line("g5: memfs and client started");
+    true
+}
+
 /// G4 阶段：把 UART 设备页映射给 seriald、建端点、启动 seriald 和客户端。
 pub fn start_g4_phase() -> bool {
     use crate::mm::pagetable;

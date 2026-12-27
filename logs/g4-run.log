@@ -1,5 +1,5 @@
 --- 启动 QEMU（G4，arm64）---
-内核产物 sha256: b85c08b5485564a3a531884ec8c18c1515f4824915509c94f5620955ac72a31b
+内核产物 sha256: 488571852c3452e7a14025c7c770dba54dfa769e968b0f38a934af04cba2c981
 QEMU 退出码: 0
 --- 检查 G1/G2 旧标记（不回归） ---
   [OK] hello world
@@ -110,4 +110,6 @@ all ipc tasks exited
 g3 ok
 task: created seriald (slot 0, entry 0x8000000000)
 task: created serial-client (slot 1, entry 0x8000000000)
+task: created memfs (slot 0, entry 0x8000000000)
+task: created memfs-client (slot 1, entry 0x8000000000)
 G4 验收：通过

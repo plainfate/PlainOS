@@ -3,8 +3,8 @@ plainkernel: arm64 G4 (serial service, irq forwarding)
 boot exception level: 1
 frame allocator: initialized
   total pages: 32768
-  reserved pages (kernel): 459
-  free pages: 32309
+  reserved pages (kernel): 811
+  free pages: 31957
 frame allocator: selftest ok
 trap vector: installed
   sctlr_el1.M = 1
@@ -66,3 +66,20 @@ serial-client: asked seriald to exit
 serial-client: seriald gone ok
 serial-client: exit
 g4 ok
+task: created memfs (slot 0, entry 0x8000000000)
+task: created memfs-client (slot 1, entry 0x8000000000)
+g5: memfs and client started
+memfs: up
+memfs-client: create+write ok
+memfs-client: read back ok
+memfs-client: overwrite ok
+memfs-client: list ok
+memfs-client: delete ok
+memfs-client: deleted file not found ok
+memfs-client: long name rejected ok
+memfs-client: big data rejected ok
+memfs: exit
+memfs-client: asked memfs to exit
+memfs-client: memfs gone ok
+memfs-client: exit
+g5 ok

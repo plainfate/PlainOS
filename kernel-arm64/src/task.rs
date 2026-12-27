@@ -424,6 +424,17 @@ fn finish() -> bool {
     if phase == 2 {
         console::write_line("g4 ok");
         PHASE.store(3, Ordering::Relaxed);
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        SWITCHES.store(0, Ordering::Relaxed);
+        if crate::start_g5_phase() {
+            return true;
+        }
+        console::write_line("g5 phase start FAILED");
+        console::exit_failure(1);
+    }
+    if phase == 3 {
+        console::write_line("g5 ok");
+        PHASE.store(4, Ordering::Relaxed);
     }
     console::exit_success();
 }

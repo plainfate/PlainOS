@@ -5,7 +5,7 @@
 - 文档：`docs/DEVELOPMENT.md` v0.3（已按新方向重写）；决策记录：`docs/DECISIONS.md`
 - 上次更新日期：2026-12-27
 - 项目名：plainkernel
-- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G4（G4：用户态串口服务与中断）已完成并通过验收**，下一步是 **G5：内存文件系统**
+- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G5（G5：内存文件系统）已完成并通过验收**，下一步是 **G6：异步 IPC 与调度扩展**
 - 旧路线（RISC-V）M0、M1 已完成，保留为历史（见下）；旧 M2–M8 排期作废
 - 交接文档：`docs/HANDOFF.md`
 - **新目标（2026-12-27 晚，用户确认）**：连续自动推进 G2–G12（去掉 x86_64 移植和图形界面，**做多核 SMP**），全部功能完成后做**第一个发行镜像 PlainOS v0.01**（arm64）。用户授权：每个里程碑做完直接汇报、**不用等确认**；验收用日志+命令，争取画面演示；遇到拿不准的可以再问（已问完两轮）。
@@ -120,6 +120,15 @@
 - 输出要点：`g4: seriald and client started` → `seriald: up` → `serial-client: wrote hi`（串口真的打印了）→ `serial-client: got Z from uart irq` → `serial-client: asked seriald to exit` → `seriald: exit` → `serial-client: seriald gone ok` → `g4 ok`
 - 备注：`run-g3.sh` 是 G3 时刻的脚本（当时 G3 结束就退出）；G4 起流程会继续进入下一阶段，所以用 `run-g4.sh` 做当前总验收
 
+### G5：内存文件系统（通过，2026-12-27）
+
+- [x] `user/memfs`：用户态内存文件系统（8 个文件槽、名字 ≤16 字节、内容 ≤200 字节、不持久化）
+- [x] IPC 协议（句柄 1）：1=创建/覆盖、2=读、3=删除、4=列出、9=退出；回复首字节状态（0 成功、1 不存在、2 名字太长、3 没空间、4 数据太大、5 坏请求）
+- [x] `user/memfs-client`：创建+写、读回、覆盖、列 2 个文件、删除、删后再读 NotFound、名字太长拒绝、数据太大拒绝、让服务退出、再调用超时
+- [x] 内核 `start_g5_phase` + `task::finish` phase 3；`tools/run-g5.sh`（G1–G4 标记不回归 + 15 个 G5 标记 + 反向 + 退出码）
+- [x] QEMU 验收：`sh /mnt/d/plain/tools/run-g5.sh` → **通过**，QEMU 退出码 0，日志 `logs/g5-qemu.log`、`logs/g5-run.log`
+- 备注：G5 是简化版：扁平文件名（无目录层级）、固定小容量、不持久化（持久化在 G12 做）
+
 ---
 
 ## 历史记录：旧 RISC-V 路线（M0、M1）
@@ -193,4 +202,5 @@
 - [x] G2：任务、调度与用户态
 - [x] G3：同步 IPC 与能力（第一个可演示成果）
 - [x] G4：用户态串口服务与中断（通过，日志 `logs/g4-qemu.log`）
-- [ ] G5–G12：见 `docs/DEVELOPMENT.md` 第 15 章
+- [x] G5：内存文件系统（通过，日志 `logs/g5-qemu.log`）
+- [ ] G6–G12：见 `docs/DEVELOPMENT.md` 第 15 章
