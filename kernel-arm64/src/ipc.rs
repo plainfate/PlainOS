@@ -406,6 +406,7 @@ pub fn sys_ipc_reply(frame: &mut TrapFrame) -> bool {
 
 /// 定时器 tick 调用：把超时的 Blocked 任务唤醒（返回 TimedOut）。
 pub fn on_tick(now: u64) {
+    crate::notify::on_tick(now);
     for i in 0..MAX_TASKS {
         let t = task::task_at(i);
         if t.state == TaskState::Blocked && t.ipc_deadline != 0 && now >= t.ipc_deadline {
@@ -441,6 +442,7 @@ pub fn on_tick(now: u64) {
 
 /// 任务退出时清理：唤醒等待它的任务（PeerClosed），清掉端点队列里的引用。
 pub fn on_task_exit(slot: usize) {
+    crate::notify::on_task_exit(slot);
     let waiting_reply_to = task::task_at(slot).ipc_reply_to;
     if waiting_reply_to != NONE {
         wake(waiting_reply_to, E_PEER_CLOSED);

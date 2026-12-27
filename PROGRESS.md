@@ -5,7 +5,7 @@
 - 文档：`docs/DEVELOPMENT.md` v0.3（已按新方向重写）；决策记录：`docs/DECISIONS.md`
 - 上次更新日期：2026-12-27
 - 项目名：plainkernel
-- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G5（G5：内存文件系统）已完成并通过验收**，下一步是 **G6：异步 IPC 与调度扩展**
+- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G6（G6：异步 IPC 与调度扩展）已完成并通过验收**，下一步是 **G7：多核 SMP**
 - 旧路线（RISC-V）M0、M1 已完成，保留为历史（见下）；旧 M2–M8 排期作废
 - 交接文档：`docs/HANDOFF.md`
 - **新目标（2026-12-27 晚，用户确认）**：连续自动推进 G2–G12（去掉 x86_64 移植和图形界面，**做多核 SMP**），全部功能完成后做**第一个发行镜像 PlainOS v0.01**（arm64）。用户授权：每个里程碑做完直接汇报、**不用等确认**；验收用日志+命令，争取画面演示；遇到拿不准的可以再问（已问完两轮）。
@@ -129,6 +129,16 @@
 - [x] QEMU 验收：`sh /mnt/d/plain/tools/run-g5.sh` → **通过**，QEMU 退出码 0，日志 `logs/g5-qemu.log`、`logs/g5-run.log`
 - 备注：G5 是简化版：扁平文件名（无目录层级）、固定小容量、不持久化（持久化在 G12 做）
 
+### G6：异步 IPC 与调度扩展（通过，2026-12-27）
+
+- [x] `kernel-arm64/src/notify.rs`：通知对象（16 槽、计数 + 单等待者）；系统调用 15 `notify_create`、16 `notify_signal`（不阻塞；有等待者就直接交付，否则计数 +1）、17 `notify_wait`（有信号就减 1 返回，否则阻塞可超时）
+- [x] 调度扩展：`SchedPolicy`（RoundRobin / Priority）+ 运行时切换；18 `set_priority`（0..=7）、19 `sched_set_policy`、20 `get_priority`；`pick_next()` 按策略选任务（Priority：Ready 中优先级最高者，同优先级轮转）
+- [x] 用户程序：`user/notify-sender`（发 3 次）、`user/notify-waiter`（收 3 次 + 超时返回 TimedOut）、`user/prio`（三个实例，优先级 1/5/3 乱序创建，Priority 下应按 5→3→1 运行）
+- [x] `tools/run-g6.sh`：G1–G5 标记不回归 + G6 标记 + **优先级顺序检查**（用行号验证 `prio: 5` < `prio: 3` < `prio: 1`）+ 反向检查 + 退出码
+- [x] QEMU 验收：`sh /mnt/d/plain/tools/run-g6.sh` → **通过**，QEMU 退出码 0，日志 `logs/g6-qemu.log`、`logs/g6-run.log`
+- 测试发现并修复的 bug：`notify_signal` 唤醒等待者时仍然 `count += 1`，导致多出一次信号（超时测试暴露）；改为“有等待者直接交付、不计数”
+- 备注：通知对象没有引用计数回收（同端点的已知限制）；Priority 只影响选择顺序，不做优先级继承/抢占式优先级提升
+
 ---
 
 ## 历史记录：旧 RISC-V 路线（M0、M1）
@@ -203,4 +213,5 @@
 - [x] G3：同步 IPC 与能力（第一个可演示成果）
 - [x] G4：用户态串口服务与中断（通过，日志 `logs/g4-qemu.log`）
 - [x] G5：内存文件系统（通过，日志 `logs/g5-qemu.log`）
-- [ ] G6–G12：见 `docs/DEVELOPMENT.md` 第 15 章
+- [x] G6：异步 IPC 与调度扩展（通过，日志 `logs/g6-qemu.log`）
+- [ ] G7–G12：见 `docs/DEVELOPMENT.md` 第 15 章

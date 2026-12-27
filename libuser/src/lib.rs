@@ -203,6 +203,66 @@ pub fn irq_ack(intid: usize) {
     let _ = syscall(14, intid, 0);
 }
 
+// ---------------------------------------------------------------------------
+// G6：异步通知与调度
+// ---------------------------------------------------------------------------
+
+/// 15 notify_create() → 通知对象句柄。
+pub fn notify_create() -> Result<usize, usize> {
+    let (ret, err) = syscall(15, 0, 0);
+    if err == 0 {
+        Ok(ret)
+    } else {
+        Err(err)
+    }
+}
+
+/// 16 notify_signal(handle)：发一次通知（计数器加 1），不阻塞。
+pub fn notify_signal(handle: usize) -> Result<(), usize> {
+    let (_, err) = syscall(16, handle, 0);
+    if err == 0 {
+        Ok(())
+    } else {
+        Err(err)
+    }
+}
+
+/// 17 notify_wait(handle, timeout_ticks)：等一次通知；timeout=0 表示不超时。
+pub fn notify_wait(handle: usize, timeout_ticks: usize) -> Result<(), usize> {
+    let (_, err) = syscall(17, handle, timeout_ticks);
+    if err == 0 {
+        Ok(())
+    } else {
+        Err(err)
+    }
+}
+
+/// 18 set_priority(prio)：设置当前任务优先级（0..=7，越大越优先）。
+pub fn set_priority(prio: usize) -> Result<(), usize> {
+    let (_, err) = syscall(18, prio, 0);
+    if err == 0 {
+        Ok(())
+    } else {
+        Err(err)
+    }
+}
+
+/// 19 sched_set_policy(policy)：0 = RoundRobin，1 = Priority。
+pub fn sched_set_policy(policy: usize) -> Result<(), usize> {
+    let (_, err) = syscall(19, policy, 0);
+    if err == 0 {
+        Ok(())
+    } else {
+        Err(err)
+    }
+}
+
+/// 20 get_priority() → 当前任务优先级。
+pub fn get_priority() -> usize {
+    let (ret, _) = syscall(20, 0, 0);
+    ret
+}
+
 extern "C" {
     /// 用户程序自己的 main（由各用户程序提供）。
     fn main() -> !;

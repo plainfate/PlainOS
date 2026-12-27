@@ -12,7 +12,7 @@ rustup show active-toolchain
 rustup target list --installed | grep aarch64-unknown-none
 
 echo "--- 构建用户程序（release，arm64）---"
-cargo build --release --target aarch64-unknown-none -p user-hello-a -p user-hello-b -p user-ipc-a -p user-ipc-b -p user-seriald -p user-serial-client -p user-memfs -p user-memfs-client
+cargo build --release --target aarch64-unknown-none -p user-hello-a -p user-hello-b -p user-ipc-a -p user-ipc-b -p user-seriald -p user-serial-client -p user-memfs -p user-memfs-client -p user-notify-sender -p user-notify-waiter -p user-prio
 
 echo "--- 构建内核（release，arm64）---"
 cargo build --release --target aarch64-unknown-none -p plainkernel-aarch64

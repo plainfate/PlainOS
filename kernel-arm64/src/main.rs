@@ -18,6 +18,7 @@ mod elf;
 mod gic;
 mod ipc;
 mod mm;
+mod notify;
 mod syscall;
 mod task;
 mod timer;
@@ -177,6 +178,43 @@ static USER_MEMFS: &[u8] =
 /// G5 内存文件系统客户端。
 static USER_MEMFS_CLIENT: &[u8] =
     include_bytes!("../../target/aarch64-unknown-none/release/user-memfs-client");
+
+/// G6：异步通知发送方 / 等待方 / 优先级测试程序。
+static USER_NOTIFY_SENDER: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-notify-sender");
+static USER_NOTIFY_WAITER: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-notify-waiter");
+static USER_PRIO: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-prio");
+
+/// G6 阶段一：异步通知（一个通知对象，两个任务共享）。
+pub fn start_g6_phase() -> bool {
+    use task::HandleKind;
+
+    let n = match notify::create_notify() {
+        Some(n) => n,
+        None => return false,
+    };
+    let s = task::create_user_task(USER_NOTIFY_SENDER, "notify-sender");
+    task::handle_install(s, 1, HandleKind::Notification, n, task::RIGHTS_ALL);
+    let w = task::create_user_task(USER_NOTIFY_WAITER, "notify-waiter");
+    task::handle_install(w, 1, HandleKind::Notification, n, task::RIGHTS_ALL);
+    console::write_line("g6: notify tasks started");
+    true
+}
+
+/// G6 阶段二：优先级调度（切到 Priority 策略，按乱序创建 1/5/3 三个优先级任务）。
+pub fn start_g6_prio_phase() -> bool {
+    if !task::set_policy(1) {
+        return false;
+    }
+    for p in [1u32, 5, 3] {
+        let t = task::create_user_task(USER_PRIO, "prio");
+        task::set_priority(t, p);
+    }
+    console::write_line("g6: priority policy started");
+    true
+}
 
 /// G5 阶段：建端点、启动 memfs 和它的客户端。
 pub fn start_g5_phase() -> bool {

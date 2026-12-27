@@ -67,6 +67,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "user-notify-sender"
+version = "0.1.0"
+dependencies = [
+ "libuser",
+]
+
+[[package]]
+name = "user-notify-waiter"
+version = "0.1.0"
+dependencies = [
+ "libuser",
+]
+
+[[package]]
+name = "user-prio"
+version = "0.1.0"
+dependencies = [
+ "libuser",
+]
+
+[[package]]
 name = "user-serial-client"
 version = "0.1.0"
 dependencies = [

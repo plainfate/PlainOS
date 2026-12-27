@@ -56,6 +56,39 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
         11 => ipc::sys_ipc_reply(frame),
         13 => crate::uart_irq::sys_irq_wait(frame),
         14 => crate::uart_irq::sys_irq_ack(frame),
+        15 => crate::notify::sys_notify_create(frame),
+        16 => crate::notify::sys_notify_signal(frame),
+        17 => crate::notify::sys_notify_wait(frame),
+        18 => {
+            // set_priority(prio)：设置当前任务优先级
+            let prio = frame.regs[0] as u32;
+            if task::set_priority(task::current_slot(), prio) {
+                frame.regs[0] = 0;
+                frame.regs[1] = 0;
+            } else {
+                frame.regs[0] = u64::MAX;
+                frame.regs[1] = ipc::E_INVALID_ARGUMENT;
+            }
+            false
+        }
+        19 => {
+            // sched_set_policy(policy)：0 = RoundRobin，1 = Priority
+            let p = frame.regs[0] as usize;
+            if task::set_policy(p) {
+                frame.regs[0] = 0;
+                frame.regs[1] = 0;
+            } else {
+                frame.regs[0] = u64::MAX;
+                frame.regs[1] = ipc::E_INVALID_ARGUMENT;
+            }
+            false
+        }
+        20 => {
+            // get_priority() → 当前任务优先级
+            frame.regs[0] = task::task_at(task::current_slot()).priority as u64;
+            frame.regs[1] = 0;
+            false
+        }
         _ => {
             frame.regs[0] = u64::MAX;
             frame.regs[1] = ipc::E_NOT_SUPPORTED;

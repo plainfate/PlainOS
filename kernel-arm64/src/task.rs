@@ -34,6 +34,7 @@ pub enum TaskState {
 pub enum HandleKind {
     Free,
     Endpoint,
+    Notification,
 }
 
 #[derive(Clone, Copy)]
@@ -58,6 +59,18 @@ pub const RIGHTS_MANAGE: u32 = 4;
 /// 全部权限。
 pub const RIGHTS_ALL: u32 = 0xF;
 
+/// G6：调度策略（多策略接口：两套实现，运行时可切换）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SchedPolicy {
+    RoundRobin,
+    Priority,
+}
+
+/// 默认优先级（0..=7，数值越大越优先）。
+pub const DEFAULT_PRIORITY: u32 = 1;
+/// 最大优先级。
+pub const MAX_PRIORITY: u32 = 7;
+
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
 pub struct Task {
@@ -69,6 +82,8 @@ pub struct Task {
     pub l0: usize,
     pub entry: usize,
     pub name: &'static str,
+    /// G6：任务优先级（Priority 策略用）。
+    pub priority: u32,
     /// 每任务句柄表（能力）。
     pub handles: [HandleEntry; MAX_HANDLES],
 
@@ -99,6 +114,7 @@ impl Task {
         l0: 0,
         entry: 0,
         name: "",
+        priority: DEFAULT_PRIORITY,
         handles: [HandleEntry::EMPTY; MAX_HANDLES],
         ipc_send: [0; MAX_MSG],
         ipc_send_len: 0,
@@ -135,6 +151,31 @@ static CURRENT: AtomicUsize = AtomicUsize::new(usize::MAX);
 static SWITCHES: AtomicUsize = AtomicUsize::new(0);
 /// 测试阶段：0 = G2 hello 演示；1 = G3 IPC 演示；2 = G4 串口服务；3 = G5 内存文件系统；4 = 结束。
 static PHASE: AtomicUsize = AtomicUsize::new(0);
+/// G6：当前调度策略（0 = RoundRobin，1 = Priority）。
+static POLICY: AtomicUsize = AtomicUsize::new(0);
+
+/// 设置调度策略（0 = RoundRobin，1 = Priority）；非法值返回 false。
+pub fn set_policy(p: usize) -> bool {
+    if p > 1 {
+        return false;
+    }
+    POLICY.store(p, Ordering::Relaxed);
+    true
+}
+
+/// 当前调度策略。
+pub fn get_policy() -> usize {
+    POLICY.load(Ordering::Relaxed)
+}
+
+/// 设置任务优先级（0..=7）；非法值返回 false。
+pub fn set_priority(slot: usize, prio: u32) -> bool {
+    if prio > MAX_PRIORITY {
+        return false;
+    }
+    task_at(slot).priority = prio;
+    true
+}
 
 pub fn tasks_mut() -> &'static mut [Task; MAX_TASKS] {
     // SAFETY: 单核，所有访问都在关中断的异常/调度路径里。
@@ -164,6 +205,7 @@ pub fn init() {
     CURRENT.store(usize::MAX, Ordering::Relaxed);
     SWITCHES.store(0, Ordering::Relaxed);
     PHASE.store(0, Ordering::Relaxed);
+    POLICY.store(0, Ordering::Relaxed);
 }
 
 /// 切换地址空间（写 TTBR0_EL1 并刷新 TLB）。
@@ -293,6 +335,42 @@ pub fn create_user_task(elf: &[u8], name: &'static str) -> usize {
 // 调度
 // ---------------------------------------------------------------------------
 
+/// 从 `start` 开始按当前策略选下一个 Ready 任务（没有返回 usize::MAX）。
+/// - RoundRobin：从 start 起第一个 Ready；
+/// - Priority：Ready 里优先级最高的（同优先级从 start 起轮转）。
+fn pick_next(start: usize) -> usize {
+    if get_policy() == 0 {
+        for k in 0..MAX_TASKS {
+            let i = (start + k) % MAX_TASKS;
+            if task_at(i).state == TaskState::Ready {
+                return i;
+            }
+        }
+        return usize::MAX;
+    }
+    // Priority
+    let mut max_prio = 0u32;
+    let mut any = false;
+    for i in 0..MAX_TASKS {
+        if task_at(i).state == TaskState::Ready {
+            if !any || task_at(i).priority > max_prio {
+                max_prio = task_at(i).priority;
+                any = true;
+            }
+        }
+    }
+    if !any {
+        return usize::MAX;
+    }
+    for k in 0..MAX_TASKS {
+        let i = (start + k) % MAX_TASKS;
+        if task_at(i).state == TaskState::Ready && task_at(i).priority == max_prio {
+            return i;
+        }
+    }
+    usize::MAX
+}
+
 /// 调度：保存当前任务现场（kernel_sp），选下一个 Ready 任务，切换地址空间。
 /// 返回下一个任务要恢复的 TrapFrame 指针。
 pub fn schedule(current_frame: *mut TrapFrame) -> *mut TrapFrame {
@@ -308,14 +386,7 @@ pub fn schedule(current_frame: *mut TrapFrame) -> *mut TrapFrame {
     loop {
         let cur = CURRENT.load(Ordering::Relaxed);
         let start = if cur == usize::MAX { 0 } else { (cur + 1) % MAX_TASKS };
-        let mut next = usize::MAX;
-        for k in 0..MAX_TASKS {
-            let i = (start + k) % MAX_TASKS;
-            if task_at(i).state == TaskState::Ready {
-                next = i;
-                break;
-            }
-        }
+        let next = pick_next(start);
 
         if next != usize::MAX {
             if next != cur {
@@ -435,6 +506,29 @@ fn finish() -> bool {
     if phase == 3 {
         console::write_line("g5 ok");
         PHASE.store(4, Ordering::Relaxed);
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        SWITCHES.store(0, Ordering::Relaxed);
+        POLICY.store(0, Ordering::Relaxed);
+        if crate::start_g6_phase() {
+            return true;
+        }
+        console::write_line("g6 phase start FAILED");
+        console::exit_failure(1);
+    }
+    if phase == 4 {
+        console::write_line("notify ok");
+        PHASE.store(5, Ordering::Relaxed);
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        SWITCHES.store(0, Ordering::Relaxed);
+        if crate::start_g6_prio_phase() {
+            return true;
+        }
+        console::write_line("g6 prio phase start FAILED");
+        console::exit_failure(1);
+    }
+    if phase == 5 {
+        console::write_line("g6 ok");
+        PHASE.store(6, Ordering::Relaxed);
     }
     console::exit_success();
 }
