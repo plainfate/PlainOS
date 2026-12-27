@@ -1,0 +1,25 @@
+[build]
+# 说明：具体目标的编译参数放在 [target.<triple>] 中，
+# 避免宿主测试（x86_64）也带上裸机链接脚本。
+
+# 内核（RISC-V 裸机）构建参数
+[target.riscv64gc-unknown-none-elf]
+rustflags = [
+  "-C", "link-arg=-Tkernel/linker.ld",
+  "-C", "relocation-model=static",
+  "-C", "link-arg=--no-relax",
+]
+
+# 内核（arm64 裸机）构建参数（G0 起的新路线）
+[target.aarch64-unknown-none]
+rustflags = [
+  "-C", "link-arg=-Tkernel-arm64/linker.ld",
+  "-C", "relocation-model=static",
+]
+
+# Cargo crates 镜像：清华 TUNA sparse 源（与 apk 源一致）
+[source.crates-io]
+replace-with = "tuna"
+
+[source.tuna]
+registry = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"

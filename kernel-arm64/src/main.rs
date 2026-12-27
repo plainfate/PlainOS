@@ -1,0 +1,152 @@
+//! plainkernel arm64 内核（G1：内存、异常与定时器）。
+//!
+//! G1 在 G0（arm64 最小启动）的基础上增加：
+//! - 物理页帧分配器（复用 `plainmm`）初始化与自检；
+//! - arm64 页表（4 KiB 页、4 级页表）与 MMU，按段设置权限（W^X）；
+//! - 异常向量（`VBAR_EL1`）：受控断点与受控缺页测试；
+//! - GICv2 + 通用定时器中断。
+//! 还没有多任务、用户态、IPC 等（G2、G3 再做）。
+
+#![no_std]
+#![no_main]
+
+mod console;
+mod gic;
+mod mm;
+mod timer;
+mod trap;
+
+use core::arch::global_asm;
+
+// arm64 启动入口：QEMU 的 virt 机器把控制权交给 _start。
+// 如果从 EL2 进来就先降到 EL1；然后设置启动栈、清零 .bss，进入 kernel_main。
+global_asm!(
+    r#"
+    .section .text.entry
+    .globl _start
+_start:
+    // 读当前异常级别：CurrentEL[3:2]
+    mrs x0, CurrentEL
+    lsr x0, x0, #2
+    cmp x0, #2
+    b.ne 1f
+
+    // EL2 -> EL1：允许 EL1 使用 AArch64；把 IRQ/FIQ/SError 路由给 EL1；
+    // 允许 EL1 访问物理定时器（G1 需要）
+    movz x0, #0x8000, lsl #16   // HCR_EL2.RW = 1
+    orr x0, x0, #0x38           // IMO | FMO | AMO
+    msr hcr_el2, x0
+    mov x0, #3                  // CNTHCTL_EL2.EL1PCTEN | EL1PCEN
+    msr cnthctl_el2, x0
+    msr cntvoff_el2, xzr
+    mov x0, #0x3c5              // SPSR_EL2：EL1h，屏蔽中断
+    msr spsr_el2, x0
+    adr x0, 1f
+    msr elr_el2, x0
+    eret
+
+1:
+    // 允许 EL1 访问浮点/SIMD（G1 用不到，先放开，避免以后踩坑）
+    mov x0, #(3 << 20)          // CPACR_EL1.FPEN = 0b11
+    msr cpacr_el1, x0
+    isb
+
+    // 设置内核启动栈（向下增长，16 字节对齐）
+    ldr x0, =BOOT_STACK_TOP
+    mov sp, x0
+
+    // 清零 .bss
+    ldr x0, =__bss_start
+    ldr x1, =__bss_end
+2:
+    cmp x0, x1
+    b.hs 3f
+    str xzr, [x0], #8
+    b 2b
+3:
+
+    bl kernel_main
+
+    // kernel_main 不会返回；如果返回了就停住
+4:
+    wfe
+    b 4b
+
+    .section .bss
+    .align 4
+BOOT_STACK:
+    .space 4096 * 16
+BOOT_STACK_TOP:
+    "#
+);
+
+fn current_el() -> u64 {
+    let v: u64;
+    // SAFETY: 只读系统寄存器。
+    unsafe { core::arch::asm!("mrs {}, CurrentEL", out(reg) v, options(nostack, nomem)) };
+    (v >> 2) & 3
+}
+
+/// 内核主函数（G1）。
+#[no_mangle]
+pub extern "C" fn kernel_main() -> ! {
+    console::write_line("hello world");
+    console::write_line("plainkernel: arm64 G1 (memory, exceptions, timer)");
+    console::write_bytes(b"boot exception level: ");
+    console::write_u64(current_el());
+    console::write_bytes(b"\n");
+
+    // 1. 页帧分配器：初始化 + 自检（复用 plainmm）
+    mm::init();
+    mm::selftest();
+
+    // 2. 异常向量
+    trap::install();
+    console::write_line("trap vector: installed");
+
+    // 3. arm64 页表 + 启用 MMU（按段设置权限）
+    mm::pagetable::enable();
+    console::write_line("paging: enabled (arm64, 4KiB, 4-level)");
+
+    // 4. 受控断点：应被异常向量捕获并返回
+    // SAFETY: brk #0 触发断点异常，由 el1_sync_handler 把 ELR 加 4 后返回。
+    unsafe {
+        core::arch::asm!("brk #0", options(nostack));
+    }
+    console::write_line("trap: breakpoint ok");
+
+    // 5. 受控缺页：读取未映射地址应被捕获并跳到恢复地址
+    mm::pagetable::page_fault_test();
+
+    // 5b. W^X 自检：向只读 .text 写入应被拒绝
+    mm::pagetable::write_protect_test();
+
+    // 6. GIC + 通用定时器中断
+    gic::init();
+    timer::init();
+    trap::enable_irqs();
+    timer::wait_ticks(3);
+    console::write_bytes(b"timer: ticks = ");
+    console::write_u64(timer::ticks());
+    console::write_bytes(b"\n");
+    console::write_line("timer: irq ok");
+
+    console::write_line("g1 ok");
+    console::exit_success();
+}
+
+/// 发生 panic 时输出原因并让 QEMU 以失败码退出，避免带着损坏状态继续运行。
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    console::write_fmt(format_args!("kernel panic: {}\n", info.message()));
+    if let Some(location) = info.location() {
+        console::write_bytes(b"  at ");
+        console::write_bytes(location.file().as_bytes());
+        console::write_bytes(b" line ");
+        console::write_u64(location.line() as u64);
+        console::write_bytes(b" column ");
+        console::write_u64(location.column() as u64);
+        console::write_bytes(b"\n");
+    }
+    console::exit_failure(1);
+}

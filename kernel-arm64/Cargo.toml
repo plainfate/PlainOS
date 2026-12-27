@@ -1,0 +1,13 @@
+[package]
+name = "plainkernel-aarch64"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "plainkernel: 通用微内核（arm64，G1：内存、异常与定时器）"
+
+[[bin]]
+name = "plainkernel-aarch64"
+path = "src/main.rs"
+
+[dependencies]
+plainmm = { path = "../plainmm" }

@@ -1,0 +1,9 @@
+[package]
+name = "plainkernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "plainkernel: 面向小型嵌入式设备的微内核（M1：内存与异常基础）"
+
+[dependencies]
+plainmm = { path = "../plainmm" }

@@ -1,0 +1,20 @@
+hello world
+plainkernel: arm64 G1 (memory, exceptions, timer)
+boot exception level: 1
+frame allocator: initialized
+  total pages: 32768
+  reserved pages (kernel): 152
+  free pages: 32616
+frame allocator: selftest ok
+trap vector: installed
+  sctlr_el1.M = 1
+paging: enabled (arm64, 4KiB, 4-level)
+trap: breakpoint ok
+trap: page fault caught
+page fault test: ok
+trap: page fault caught
+wx: text write blocked
+timer: frequency 62500000 Hz, interval 6250000 ticks
+timer: ticks = 3
+timer: irq ok
+g1 ok

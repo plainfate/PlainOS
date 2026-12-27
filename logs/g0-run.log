@@ -1,0 +1,14 @@
+--- 启动 QEMU（G0，arm64）---
+内核产物 sha256: b6f1a49c5b9f771053b069fab5e9f3d69d477e0b3dd379a87e2f49ed0f285df4
+QEMU 退出码: 0
+--- 检查启动标记 ---
+  [OK] hello world
+  [OK] g0 ok
+--- 反向检查：不应出现故障标记 ---
+  [未出现，正常] kernel panic
+  [未出现，正常] unexpected
+--- 内核输出 ---
+hello world
+plainkernel: arm64 minimal boot (G0)
+g0 ok
+G0 验收：通过

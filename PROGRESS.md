@@ -1,0 +1,147 @@
+# 项目进度
+
+## 当前状态
+- **方向已更正（2026-12-27）：通用微内核，arm64 先行、x86_64 随后，长期目标是运行现成的 Linux 程序**
+- 文档：`docs/DEVELOPMENT.md` v0.3（已按新方向重写）；决策记录：`docs/DECISIONS.md`
+- 上次更新日期：2026-12-27
+- 项目名：plainkernel
+- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0（arm64 最小启动）、G1（内存、异常与定时器）已完成并通过验收**，下一步是 **G2：任务、调度与用户态**
+- 旧路线（RISC-V）M0、M1 已完成，保留为历史（见下）；旧 M2–M8 排期作废
+- 交接文档：`docs/HANDOFF.md`
+- **新目标（2026-12-27 晚，用户确认）**：连续自动推进 G2–G12（去掉 x86_64 移植和图形界面，**做多核 SMP**），全部功能完成后做**第一个发行镜像 PlainOS v0.01**（arm64）。用户授权：每个里程碑做完直接汇报、**不用等确认**；验收用日志+命令，争取画面演示；遇到拿不准的可以再问（已问完两轮）。
+  - 发行镜像要求：可引导磁盘镜像（raw + qcow2）+ ISO + tar 三种都要；UEFI 可引导；ESP + 自有简单 FS 分区；**持久化文件系统**（自己做 virtio-blk + 简单 FS）；**Linux 兼容层要能跑 apk 装软件**；shell：自写最小 shell + busybox 都要；Alpine 官方 aarch64 包（走国内镜像）；原生简单包管理（tar + 小清单）+ 兼容层跑 apk；面向公开；虚拟机能真实跑起来；安装程序暂不做；以后可能移植高通 410。
+  - 其它：第三方 Rust crate 可以用；本地建 git 仓库（用户稍后给仓库链接；GitHub 目前打不开）；**每个子智能体用不同的模型**（work-g 下可选：hy4.1-flash、deepseek-v4.1-flash、glm-5.3-flash、kimi-k3.2-flash、minimax-m3.1-flash；用户禁用 DeepSeek-V4.1-Flash-China，待确认 deepseek-v4.1-flash 能否用）。
+
+## 已确认的关键决定（2026-12-27 方向更正后）
+
+完整记录见 `docs/DECISIONS.md`。
+
+- **定位**：通用微内核（不再是“面向小型嵌入式设备”）
+- **内核形态**：继续走微内核
+- **架构**：**arm64 先行，x86_64 随后**；开发平台马上改到 arm64 模拟器（QEMU）
+- **长期目标**：能运行现成的 Linux 程序
+- **Linux 兼容方式**：用户态兼容层 + 三项加速 —— ① 同址翻译库（住进 Linux 程序地址空间）② 热路径系统调用进内核 ③ 共享页（vDSO 式）
+- **旧限制放开**：单核优先、不做图形界面、不做多用户、只跑 QEMU 模拟器、不做持久化文件系统等不再禁止；按通用系统重新规划（排期靠后，见 G 系列）
+- **旧代码**：能用的先留着（`plainmm` 帧分配器等复用；RISC-V 专用部分保留为旧路线成果）
+- **里程碑**：改用 G 系列（G0 起）；旧 M0、M1 记录保留
+- **先改文档，再开工**（文档已完成；用户已确认开工，G0、G1 已通过）
+- 通用规则不变：微内核；Rust；调度第一版轮转；IPC 第一版同步消息；文件系统、网络、串口服务放用户态；低延迟为主不是硬实时；许可证 Apache-2.0 当前不公开；中文文档与代码注释；AI 主力写代码、项目所有者独立验收；每个模型最多开一个子智能体，审查类只读；不要使用 DeepSeek-V4.1-Flash-China 模型；提问用 `ask_user_question` 且通俗易懂；每完成一个阶段更新 `PROGRESS.md`
+
+## 本轮完成（2026-12-27 文档方向更正）
+
+- [x] 与用户确认新方向（通用内核、arm64 先行、微内核、用户态 Linux 兼容 + 三项加速、放开旧限制、旧代码能留则留）
+- [x] 新建 `docs/DECISIONS.md`（D-001 至 D-007）
+- [x] `docs/DEVELOPMENT.md` 重写为 v0.3：定位、原则、架构、平台相关章节（arm64）、系统调用约定、里程碑（G 系列）、远期目标、新增第 27 章 Linux 兼容层设计、附录 A 旧 RISC-V 路线
+- [x] `docs/HANDOFF.md` 更新为新方向
+- [x] `PROGRESS.md` 更新（本文件）
+- [x] 文档一致性检查 + 只读审查（子智能体 `doc-reviewer`，只读）：结论「有非阻塞问题，0 条阻塞」；已按审查意见修正 6 处（3.5 节数据流改为“共享页 → 同址翻译库 → 热路径白名单”分流、G0 验收标准统一为 `hello world` + 退出码 0、第 19 章标题、26.3 状态标签说明、包管理条目语气、本勾选项）
+- [x] G0：arm64 最小启动（用户 2026-12-27 确认开工）
+
+### G0：arm64 环境与最小启动（通过）
+
+- [x] 安装 Rust 目标 `aarch64-unknown-none`（中科大镜像）与 `qemu-system-aarch64` 11.0.5（`tools/g0-install.sh`）
+- [x] 新建 arm64 内核 crate：`kernel-arm64/`（包名 `plainkernel-aarch64`，加入 workspace）
+  - `kernel-arm64/src/main.rs`：启动入口 `_start`（兼容从 EL1 或 EL2 进入，EL2 时降到 EL1）、设栈、清 .bss、`kernel_main`
+  - `kernel-arm64/src/console.rs`：PL011 UART（0x0900_0000）输出；semihosting 退出
+  - `kernel-arm64/linker.ld`：`BASE_ADDRESS = 0x40080000`，`OUTPUT_ARCH(aarch64)`，入口 `_start`
+- [x] 新增脚本：`tools/g0-env-check.sh`、`tools/g0-install.sh`、`tools/build-kernel-arm64.sh`、`tools/run-g0.sh`
+- [x] 更新 `.cargo/config.toml`：新增 `[target.aarch64-unknown-none]` rustflags（`-Tkernel-arm64/linker.ld`、`relocation-model=static`）
+- [x] 构建成功：ELF64 AArch64，Entry `0x40080000`
+- [x] QEMU 验收：`sh /mnt/d/plain/tools/run-g0.sh` → 日志出现 `hello world`（当时脚本还查 `g0 ok`；G1 起 `run-g0.sh` 只查 `hello world` + 退出码），反向检查正常，**QEMU 退出码 0**，日志 `logs/g0-qemu.log`；完整判定记录 `logs/g0-run.log`（含退出码与内核 sha256）
+- [x] 验收脚本加固（按审查建议）：源码/链接脚本比内核产物新时拒绝运行（防跑旧二进制）；完整验收输出写入 `logs/g0-run.log`
+- [x] 宿主测试：`sh /mnt/d/plain/tools/test-host.sh` → 16 passed, 0 failed（workspace 改动后仍通过）
+- 关键发现（记录备查）：QEMU AArch64 semihosting 的 `SYS_EXIT`（0x18）把调用号放在 x0，x1 指向参数块 `[0x20026, exit_status]`；直接用 x16 会被 QEMU 报 `Unsupported SemiHosting SWI`。退出码必须由参数块给出（详见 `kernel-arm64/src/console.rs` 注释）
+- [x] G0 独立只读审查（子智能体 `g0-reviewer`）：结论「通过，0 条阻塞问题」；非阻塞建议已处理（验收日志落盘、过期产物检查、文档状态同步）。前瞻提醒（G1 用）：`_kernel_end` 目前不是 4 KiB 页对齐（`0x400901a0`），G1 保留内核内存时要向上取整到页；开 MMU 后 UART 要映射为 Device 内存，内核代码 RO/X、数据 RW/XN
+
+### G1：arm64 内存、异常与定时器（通过，2026-12-27）
+
+- [x] 复用 `plainmm::frame::FrameAllocator`：`kernel-arm64` 加依赖；`mm::init()` 管理 128 MiB（32768 页），保留内核 152 页，空闲 32616 页；`mm::selftest()`（分配/释放/重复释放/越界）
+- [x] `linker.ld`：各段按 4 KiB 页对齐，导出 `__text_start/__text_end/__rodata_start/__rodata_end/__data_start/__data_end/__bss_start/__bss_end`，`_kernel_end` 页对齐（ASSERT 检查）
+- [x] `kernel-arm64/src/mm/pagetable.rs`：arm64 4 级页表（4 KiB 页、48 位 VA、40 位 PA）恒等映射 128 MiB RAM（按段权限：.text 只读可执行、.rodata 只读、其余可读写不可执行）＋ GIC/UART 用 2 MiB 块映射为 Device-nGnRnE；写 `MAIR_EL1/TCR_EL1/TTBR0_EL1/TTBR1_EL1`，置 `SCTLR_EL1.M/C/I` 启用 MMU；`sctlr_el1.M = 1` 读回确认
+- [x] `kernel-arm64/src/trap.rs`：`VBAR_EL1` 异常向量表（16 个入口、2 KiB 对齐）、保存 x0–x30/ELR/SPSR/SP_EL0 的 TrapFrame（272 字节）、EL1 同步异常（BRK 跳过、数据异常受控恢复）、IRQ 转 GIC
+- [x] `kernel-arm64/src/gic.rs`：GICv2（GICD 0x0800_0000、GICC 0x0801_0000）最小初始化，使能 INTID 30（非安全物理定时器 PPI 14），IAR/EOIR
+- [x] `kernel-arm64/src/timer.rs`：ARM 通用定时器（CNTFRQ_EL0 = 62.5 MHz，100 ms 中断），`CNTP_TVAL_EL0/CNTP_CTL_EL0`，`wfi` 等 3 次 tick
+- [x] `kernel-arm64/src/main.rs`：EL2→EL1 分支补 `HCR_EL2.IMO/FMO/AMO`、`CNTHCTL_EL2`（允许 EL1 访问物理定时器）；打印 `boot exception level: 1`；流程：帧分配器→异常向量→MMU→断点→缺页→W^X 写保护→GIC+定时器→`g1 ok`
+- [x] W^X 自检：向只读 `.text` 写入被捕获（`wx: text write blocked`）
+- [x] 新增 `tools/run-g1.sh`（正向 11 个标记 + 反向 3 条 + 退出码 0 判定 + 过期产物检查 + `logs/g1-run.log`）
+- [x] QEMU 验收：`sh /mnt/d/plain/tools/run-g1.sh` → **通过**，QEMU 退出码 0，日志 `logs/g1-qemu.log`、`logs/g1-run.log`
+- [x] 宿主测试：`sh /mnt/d/plain/tools/test-host.sh` → 16 passed, 0 failed
+- 实测环境信息（来自 DTB，`tools/dtb-dump.py`）：QEMU virt 默认 GICv2（`arm,cortex-a15-gic`，GICD 0x08000000 / GICC 0x08010000）；`arm,armv8-timer` 四个 PPI：13(secure-phys)、14(non-secure phys)、11(virtual)、10(hyp) → 非安全物理定时器 = INTID 30；PL011 0x09000000
+- 说明：G1 只做内核态；用户态 EL0、任务、IPC 是 G2/G3
+- [x] G1 独立只读审查（子智能体 `g1-reviewer`）：结论「通过，0 条阻塞问题」；已处理非阻塞建议：`TG0=4 KiB` 注释与显式 0 值、GIC IAR/EOIR 加 spurious 判断与循环、`run-g1.sh`/`run-g0.sh` 过期文件清单补全、ELF ALLOC 段检查 `tools/elf-alloc-check.py`（替代 `--orphan-handling=error`：rust-lld 会因 `.debug_*`/`.symtab` 等非 ALLOC 内部段报错，已回退）、文档措辞同步
+- **G1 已知限制（审查发现）**：`-kernel` 启动时 QEMU 直接进 EL1（`boot exception level: 1`），EL2→EL1 分支未在验收中实测；用 `-machine virt,virtualization=on` 强制从 EL2 进入时，内核能到 EL1 并打印 `hello world` 等标记，但配置定时器后卡在 `timer: frequency...`（EL1 定时器 IRQ 没有送达）。EL2 路径要在 G2/SMP 之前补测并核对 `CNTHCTL_EL2/HCR_EL2` 与 GIC 分组/路由
+- 审查提醒（以后）：缺页/W^X 自检用的是受控恢复钩子，不是通用缺页处理；G2 起要补 EL0 异常（EC=0x24 数据异常、0x20 指令异常等）与更多权限用例（写 .rodata、数据页执行）
+
+---
+
+## 历史记录：旧 RISC-V 路线（M0、M1）
+
+> 2026-12-27 方向更正后，旧 RISC-V 路线停止推进。以下记录保留，便于追溯和复用。
+
+### 环境与工具链（旧 RISC-V 路线）
+- [x] 需求讨论与开发文档：`docs/DEVELOPMENT.md`
+- [x] Alpine WSL2 发行版中安装 QEMU 11.0.5，并完成 OpenSBI v1.7 启动验证
+- [x] Alpine apk 源切换为清华 TUNA 镜像（原配置备份在 `/etc/apk/repositories.bak.official`）
+- [x] Rust 固定版本 1.101.0（`rustc 1.101.0 (4fe83d837 2026-12-22)`）安装完成
+- [x] Rust 目标 `riscv64gc-unknown-none-elf` 安装完成
+- [x] Cargo crates 镜像配置为清华 TUNA sparse 源（`.cargo/config.toml`）
+- 说明：Rust 1.101.0 分发包在清华 TUNA 尚无（404），实际从**中科大镜像**安装（`tools/install-rust-1010.sh`）
+- [x] 固定版本：`rust-toolchain.toml` channel = "1.101.0"
+- 已办（G0）：安装 `aarch64-unknown-none` 目标与 `qemu-system-aarch64`
+
+### M0：环境与最小启动（旧 RISC-V 路线，通过）
+- [x] 工作区骨架：`Cargo.toml`、`kernel/`、`kernel/linker.ld`
+- [x] 启动入口 `_start` 位于 0x80200000，启动栈 16 KiB
+- [x] UART16550 输出 `hello world`，写 QEMU syscon 正常退出
+- [x] 构建：`sh /mnt/d/plain/tools/build-kernel.sh`
+- [x] 运行验收：`sh /mnt/d/plain/tools/run-m0.sh`
+- [x] 结果：QEMU 退出码 0，日志第 64 行 `hello world`，日志：`logs/m0-qemu.log`
+- 产物：ELF64 RISC-V，入口 `0x80200000`，`.text` 起始 `0x80200000`
+
+### M1：内存与异常基础（旧 RISC-V 路线，通过）
+- [x] 纯逻辑库 `plainmm`：位图页帧分配器（`plainmm/src/frame.rs`）、Sv39 PTE 编码与索引（`plainmm/src/paging.rs`）
+- [x] 宿主单元测试：`sh /mnt/d/plain/tools/test-host.sh` → 当前 16 passed, 0 failed
+  - 修复过程：`next_hint` 字内位偏移未生效导致轮转测试失败，已在 `alloc` 中按位偏移屏蔽低位
+  - 审查后又加 1 条回归测试 `alloc_finds_free_frame_before_next_hint`（总数 15 → 16）
+- [x] 内核集成：全局帧分配器（128 MiB、32768 页，保留 OpenSBI+内核 532 页，空闲 32236 页），自检通过
+- [x] Sv39 页表：恒等映射全部 RAM + UART0 + syscon，写 satp 并 `sfence.vma`
+- [x] 异常向量：`kernel/src/trap.S` 保存 31 个通用寄存器 + sepc + sstatus；`stvec` 指向 `trap_entry`
+- [x] 受控断点：`ebreak` 被捕获，按指令长度（2 或 4 字节）跳过；修复了压缩指令 2 字节导致 sepc+4 跳到指令中间的问题
+- [x] 受控缺页：读取未映射地址 0，scause=13 被捕获并跳到恢复地址
+- [x] QEMU 验收：`sh /mnt/d/plain/tools/run-m1.sh` → 9 个标记全部 OK，退出码 0，日志 `logs/m1-qemu.log`
+- [x] 新增 `llvm-tools`（中科大镜像）用于反汇编诊断
+- [x] M1 独立审查（子智能体 `m1-reviewer`，只读）：结论为「有阻塞问题 1 条」，三项验证命令实机通过
+  - 阻塞问题：`plainmm/src/frame.rs` 的 `alloc` 在 `next_hint` 位偏移屏蔽下，会永久漏掉 hint 之前的空闲页帧（复现：init(0,64) → 分配满 → free(5) → alloc 得 5 → free(3) → alloc 应得 3，原实现返回 None）
+  - 修复：`alloc` 改为两轮扫描（第一轮从 hint 位偏移开始；失败且 bit_off>0 时第二轮不带屏蔽再扫一遍），新增回归测试 `alloc_finds_free_frame_before_next_hint`
+  - 修复后：宿主测试 16 passed（新增 1 条回归测试）；构建成功；QEMU M1 验收 9 个标记全部 OK + 反向断言通过，退出码 0
+  - 已顺手处理的非阻塞建议：panic 输出 message 与 file/line/column；UART 写前有界轮询 LSR THRE；linker.ld 增加 ASSERT（放 SECTIONS 外）；run-m1.sh 反向断言；脚本注释更新 M1；mm/mod.rs 加 M2 同步原语 TODO
+  - 留到 M2 的建议（旧排期）：W^X 权限拆分、PTE_G、其他异常类型处理、链接脚本孤儿段检查、init 错误变体语义
+  - 修复后复验：`m1-reviewer` 只读复验结论「通过」，确认两轮扫描在 bit_off==0、total_pages 非 64 倍数等边界下正确，无新问题；实跑 test-host 16 passed、build 成功、run-m1 9 正 + 3 反标记通过
+- [ ] 项目所有者按步骤独立验收（旧路线的 M1 验收，未进行；方向已更正）
+
+### 旧路线遗留项（原计划在 M2 处理，现按新路线重新评估）
+
+- W^X 权限拆分、PTE_G、其他异常类型处理、链接脚本孤儿段检查、FrameError 语义、验收脚本加强 —— 这些是 RISC-V 旧路线的遗留项；新 arm64 路线在 G1、G2 实现时按新设计一并考虑。
+
+---
+
+## 开发环境（2026-12-27）
+
+- Docker Desktop 已按用户要求卸载，不再使用 Docker 路线
+- WSL 3.0.5，发行版：Alpine-3.24.1（WSL2，内核 6.18.58.1-microsoft-standard-WSL2）
+- QEMU：`qemu-system-riscv64` 11.0.5（旧路线）；`qemu-system-aarch64` 11.0.5（G0 已安装）
+- 进入发行版：`wsl -d Alpine-3.24.1`
+- 工作目录：Windows `D:\plain`，WSL 内 `/mnt/d/plain`
+- 工具链 PATH：`/root/.cargo/bin`
+- 镜像：apk 与 Cargo 用清华 TUNA；Rust 工具链用中科大（USTC）
+- 尚未安装：Rust 交叉 `gcc` 等用于构建 C 代码的工具暂不需要；暂无第三方 crate
+- 已安装：Rust 目标 `aarch64-unknown-none`；`qemu-system-aarch64`
+- 说明：旧 RISC-V 脚本与目标仍可用（历史）
+
+## 下一步（新路线，G 系列）
+
+- [x] G0：arm64 环境与最小启动（通过，日志 `logs/g0-qemu.log`）
+- [x] G1：arm64 内存、异常与定时器（通过，日志 `logs/g1-qemu.log`）
+- [ ] G2：任务、调度与用户态
+- [ ] G3：同步 IPC 与能力（第一个可演示成果）
+- [ ] G4–G12：见 `docs/DEVELOPMENT.md` 第 15 章

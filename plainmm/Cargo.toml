@@ -1,0 +1,8 @@
+[package]
+name = "plainmm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "plainkernel 的内存管理纯逻辑库：页帧位图分配器与 Sv39 页表编码"
+
+[dependencies]

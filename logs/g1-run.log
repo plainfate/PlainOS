@@ -1,0 +1,36 @@
+--- 启动 QEMU（G1，arm64）---
+内核产物 sha256: 48472ef76e3afe4c0c9f0421a9c0846e86b041583dcbf3d4dee17da63c286782
+QEMU 退出码: 0
+--- 检查启动标记 ---
+  [OK] hello world
+  [OK] frame allocator: initialized
+  [OK] frame allocator: selftest ok
+  [OK] trap vector: installed
+  [OK] paging: enabled (arm64, 4KiB, 4-level)
+  [OK] trap: breakpoint ok
+  [OK] trap: page fault caught
+  [OK] page fault test: ok
+  [OK] wx: text write blocked
+  [OK] timer: irq ok
+  [OK] g1 ok
+--- 反向检查：不应出现故障标记 ---
+  [未出现，正常] kernel panic
+  [未出现，正常] unexpected
+  [未出现，正常] FAILED
+--- 内核输出 ---
+hello world
+plainkernel: arm64 G1 (memory, exceptions, timer)
+boot exception level: 1
+frame allocator: initialized
+frame allocator: selftest ok
+trap vector: installed
+paging: enabled (arm64, 4KiB, 4-level)
+trap: breakpoint ok
+trap: page fault caught
+page fault test: ok
+trap: page fault caught
+timer: frequency 62500000 Hz, interval 6250000 ticks
+timer: ticks = 3
+timer: irq ok
+g1 ok
+G1 验收：通过
