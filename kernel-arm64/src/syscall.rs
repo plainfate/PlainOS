@@ -1,9 +1,10 @@
-//! G2/G3 系统调用分发（arm64：x8 = 调用号，x0–x5 参数，x0 返回，x1 错误码）。
+//! G2–G4 系统调用分发（arm64：x8 = 调用号，x0–x5 参数，x0 返回，x1 错误码）。
 //!
 //! 已实现（编号与 docs/DEVELOPMENT.md 21.2 的初始表一致）：
 //! - 0 debug_write、1 task_exit、2 task_yield；
 //! - 6 handle_duplicate、7 handle_close、8 endpoint_create；
-//! - 9 ipc_call、10 ipc_receive、11 ipc_reply。
+//! - 9 ipc_call、10 ipc_receive、11 ipc_reply；
+//! - 13 irq_wait、14 irq_ack（G4：UART 中断转发给 seriald）。
 
 use crate::console;
 use crate::ipc;

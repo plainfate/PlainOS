@@ -30,7 +30,7 @@ fn uart_init() {
         write_volatile((UART + CR) as *mut u32, 0);
         write_volatile((UART + LCRH) as *mut u32, 0x70); // 8N1 + FIFO
         write_volatile((UART + CR) as *mut u32, 0x301); // UARTEN | TXE | RXE
-        write_volatile((UART + IMSC) as *mut u32, 0x10); // RXIM
+        write_volatile((UART + IMSC) as *mut u32, 0x50); // RXIM | RTIM（接收超时中断，单字节也能触发）
         write_volatile((UART + ICR) as *mut u32, 0x10); // 清 RXIC
     }
 }
@@ -72,8 +72,15 @@ pub extern "C" fn main() -> ! {
             }
             2 => {
                 irq_wait(33);
-                // SAFETY: UART 设备页；读 DR 取字符，再写 ICR 清 RX 中断。
+                // SAFETY: UART 设备页；先看 FR.RXFE（bit 4 = 1 表示接收 FIFO 空），有数据才读 DR。
                 let c = unsafe {
+                    let fr = read_volatile((UART + FR) as *const u32);
+                    if (fr & (1 << 4)) != 0 {
+                        write_volatile((UART + ICR) as *mut u32, 0x10);
+                        irq_ack(33);
+                        let _ = ipc_reply(0, &[0xff]);
+                        continue;
+                    }
                     let c = read_volatile((UART + DR) as *const u32) as u8;
                     write_volatile((UART + ICR) as *mut u32, 0x10);
                     c

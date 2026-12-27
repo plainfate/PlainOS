@@ -1,5 +1,5 @@
 --- 启动 QEMU（G5，arm64）---
-内核产物 sha256: 488571852c3452e7a14025c7c770dba54dfa769e968b0f38a934af04cba2c981
+内核产物 sha256: cc0b53e924e698ecc83a4dc57942c971a70796d330f0ddee5045e031a38974db
 QEMU 退出码: 0
 --- 检查 G1/G2 旧标记（不回归） ---
   [OK] hello world
@@ -94,13 +94,13 @@ tasks: created 2 user tasks
 tasks: switching to user mode
 user A: hello
 user B: hello
+user B: hello
 user A: hello
 user A: hello
 user B: hello
-user B: hello
-user A: exit
 user B: exit
-context switches: 9
+user A: exit
+context switches: 11
 all user tasks exited
 g2 ok
 task: created ipc-A (slot 0, entry 0x8000000000)

@@ -51,7 +51,7 @@ impl HandleEntry {
     };
 }
 
-/// 权限位（G3）：send=调用方、recv=接收方、manage=复制/管理。
+/// 权限位（G3）：send=调用方、recv=接收方；manage 预留（复制不要求 MANAGE，只看已有权限位）。
 pub const RIGHTS_SEND: u32 = 1;
 pub const RIGHTS_RECV: u32 = 2;
 pub const RIGHTS_MANAGE: u32 = 4;
@@ -133,7 +133,7 @@ static KSTACKS: StackTable =
 
 static CURRENT: AtomicUsize = AtomicUsize::new(usize::MAX);
 static SWITCHES: AtomicUsize = AtomicUsize::new(0);
-/// 测试阶段：0 = G2 hello 演示；1 = G3 IPC 演示；2 = 结束。
+/// 测试阶段：0 = G2 hello 演示；1 = G3 IPC 演示；2 = G4 串口服务；3 = G5 内存文件系统；4 = 结束。
 static PHASE: AtomicUsize = AtomicUsize::new(0);
 
 pub fn tasks_mut() -> &'static mut [Task; MAX_TASKS] {
@@ -459,6 +459,7 @@ pub fn exit_current() {
     if cur != usize::MAX {
         task_at(cur).state = TaskState::Exited;
         crate::ipc::on_task_exit(cur);
+        crate::uart_irq::on_task_exit(cur);
     }
 }
 

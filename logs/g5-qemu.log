@@ -24,13 +24,13 @@ tasks: created 2 user tasks
 tasks: switching to user mode
 user A: hello
 user B: hello
+user B: hello
 user A: hello
 user A: hello
 user B: hello
-user B: hello
-user A: exit
 user B: exit
-context switches: 9
+user A: exit
+context switches: 11
 all user tasks exited
 g2 ok
 task: created ipc-A (slot 0, entry 0x8000000000)

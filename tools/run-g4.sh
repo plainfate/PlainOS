@@ -119,7 +119,7 @@ for bad in "kernel panic" "unexpected" "FAILED" "user panic" "user task fault"; 
 done
 
 say "--- 内核输出 ---"
-grep -E "hello world|plainkernel: arm64|frame allocator|trap vector|paging|trap:|page fault test|wx:|timer:|g1 ok|task|user |context switches|all user tasks|g2 ok|ipc|all ipc tasks|g3 ok|kernel panic|unexpected|FAILED" "$LOG" >>"$RUNLOG"
+grep -E "hello world|plainkernel: arm64|frame allocator|trap vector|paging|trap:|page fault test|wx:|timer:|g1 ok|task|user |context switches|all user tasks|g2 ok|ipc|all ipc tasks|g3 ok|g4|serial|kernel panic|unexpected|FAILED" "$LOG" >>"$RUNLOG"
 
 if [ "$rc" -eq 0 ] && [ "$fail" -eq 0 ]; then
     say "G4 验收：通过"

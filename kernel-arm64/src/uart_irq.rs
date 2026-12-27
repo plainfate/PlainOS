@@ -21,9 +21,13 @@ pub fn on_irq() {
     let w = WAITER.swap(NONE, Ordering::SeqCst);
     if w != NONE {
         let t = task::task_at(w);
-        t.state = TaskState::Ready;
-        t.pending_result = Some((0, 0));
-        t.ipc_deadline = 0;
+        if t.state == TaskState::Blocked {
+            t.state = TaskState::Ready;
+            t.pending_result = Some((0, 0));
+            t.ipc_deadline = 0;
+        } else {
+            PENDING.store(true, Ordering::SeqCst);
+        }
     } else {
         PENDING.store(true, Ordering::SeqCst);
     }
@@ -32,6 +36,17 @@ pub fn on_irq() {
 /// 13 irq_wait(intid)：阻塞直到中断到达。
 pub fn sys_irq_wait(frame: &mut TrapFrame) -> bool {
     let cur = task::current_slot();
+    if frame.regs[0] as u32 != crate::gic::UART_IRQ {
+        frame.regs[0] = u64::MAX;
+        frame.regs[1] = 1; // InvalidArgument：G4 只转发 UART 中断
+        return false;
+    }
+    let w = WAITER.load(Ordering::SeqCst);
+    if w != NONE && w != cur {
+        frame.regs[0] = u64::MAX;
+        frame.regs[1] = 8; // WouldBlock：同一时间只允许一个等待者
+        return false;
+    }
     if PENDING.swap(false, Ordering::SeqCst) {
         frame.regs[0] = 0;
         frame.regs[1] = 0;
@@ -46,9 +61,21 @@ pub fn sys_irq_wait(frame: &mut TrapFrame) -> bool {
 
 /// 14 irq_ack(intid)：清 pending、重新打开该中断。
 pub fn sys_irq_ack(frame: &mut TrapFrame) -> bool {
+    if frame.regs[0] as u32 != crate::gic::UART_IRQ {
+        frame.regs[0] = u64::MAX;
+        frame.regs[1] = 1;
+        return false;
+    }
     crate::gic::clear_spi_pending(crate::gic::UART_IRQ);
     crate::gic::enable_spi(crate::gic::UART_IRQ);
     frame.regs[0] = 0;
     frame.regs[1] = 0;
     false
+}
+
+/// 任务退出时：如果它是 UART 中断的等待者，把等待槽清掉。
+pub fn on_task_exit(slot: usize) {
+    if WAITER.load(Ordering::SeqCst) == slot {
+        WAITER.store(NONE, Ordering::SeqCst);
+    }
 }
