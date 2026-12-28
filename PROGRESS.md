@@ -164,6 +164,8 @@
 - 输出要点：`netd: virtio-net device found` → `netd: virtio-mmio version 1` → `netd: mac 52:54:00:12:34:56` → `netd: arp request sent` → `netd: got arp reply` → `netd: arp reply from 10.0.2.2` → `netd: exit` → `g9: netd exited` → `g9: net-alive started` → `net-alive: running` ×3 → `net-alive: exit` → `g9 ok`
 - 踩坑记录：① QEMU virt 的 virtio-mmio 是 **legacy v1**（不是 modern v2）——modern 寄存器（QueueReady/64 位队列地址）在 legacy 下写不生效，必须用 GuestPageSize/QueueAlign/QueuePFN；② 设备在 `post_rx` 之后、进入等待循环之前就可能消费了 RX 描述符（used.idx 已经 =1），所以 `wait_rx` 要先看 used 环里有没有帧，不能假设“进入时 idx=0”；③ 两任务同时写串口会交错 → 改成 netd 退出后再启动 net-alive
 - 备注：只做原始帧（ARP 请求/回复），没有 IP/UDP/TCP 协议栈；没做 virtio 中断（轮询 used 环）；网络服务崩溃隔离用“netd 退出后 net-alive 照常运行”演示
+- [x] G9 独立只读审查（子智能体 `g9-reviewer`，模型 glm-5.3-flash）：**通过，0 条阻塞**。非阻塞建议（未修，留待以后）：wait_rx 快路径固定取 used 第 0 项（cur>0 时应取 cur-1）、快路径没 ACK ISR；`ring_tx_pa` 等 `.unwrap_or(0)` 失败会传 PA=0；ARP 回复未校验 SPA=10.0.2.2；`_gen_g9.py` 里的标记仍是 version 2（手工改过 run-g9.sh，重跑生成器会退化）；启动横幅还是 G4；run-g9.sh 的 RUNLOG grep 没含 g9/netd；DMA 缓冲无缓存维护（QEMU 可接受，真机要补）；“崩溃不影响内核”是用 netd 正常退出演示的；4 页设备窗口覆盖全部 32 个槽
+- **暂停（2026-12-29 凌晨）**：用户要求暂停，改天继续。当前停在 **G10 刚开始**：已创建 `tools/g10-install-target.sh`（安装 aarch64-unknown-linux-musl 目标），安装命令被中止，尚未确认是否装好；G10 尚未写任何代码。恢复后：先确认/重跑 `g10-install-target.sh`，再用该目标编静态 Linux hello world，然后设计 Linux ABI 分发
 
 ---
 
