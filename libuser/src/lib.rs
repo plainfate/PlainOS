@@ -217,7 +217,7 @@ pub fn notify_create() -> Result<usize, usize> {
     }
 }
 
-/// 16 notify_signal(handle)：发一次通知（计数器加 1），不阻塞。
+/// 16 notify_signal(handle)：发一次通知（没有等待者时计数 +1；有等待者直接交付），不阻塞。
 pub fn notify_signal(handle: usize) -> Result<(), usize> {
     let (_, err) = syscall(16, handle, 0);
     if err == 0 {

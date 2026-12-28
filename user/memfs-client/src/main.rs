@@ -56,12 +56,34 @@ pub extern "C" fn main() -> ! {
         }
     }
 
-    // 4. 第二个文件 + 列出
+    // 4. 第二个文件 + 列出（逐条解析名字并比对，真正验证 list 格式）
     let n = build(&mut buf, 1, b"b.txt", b"B");
     let _ = ipc_call(1, &buf[..n], &mut reply, 1000);
     match ipc_call(1, &[4], &mut reply, 1000) {
         Ok(r) if r >= 2 && reply[0] == 0 && reply[1] == 2 => {
-            debug_write(b"memfs-client: list ok\n");
+            // 解析 [count, name_len, name..., name_len, name...]
+            let mut p = 2usize;
+            let mut ok = true;
+            let mut seen = 0usize;
+            while p < r && seen < 2 {
+                let nl = reply[p] as usize;
+                if nl == 0 || nl > 16 || p + 1 + nl > r {
+                    ok = false;
+                    break;
+                }
+                let name = &reply[p + 1..p + 1 + nl];
+                let expect: &[u8] = if seen == 0 { b"hello.txt" } else { b"b.txt" };
+                if name != expect {
+                    ok = false;
+                }
+                p += 1 + nl;
+                seen += 1;
+            }
+            if ok && seen == 2 && p == r {
+                debug_write(b"memfs-client: list ok\n");
+            } else {
+                debug_write(b"memfs-client: list FAILED (bad entries)\n");
+            }
         }
         _ => {
             debug_write(b"memfs-client: list FAILED\n");

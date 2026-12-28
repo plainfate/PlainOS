@@ -170,7 +170,7 @@ pub fn get_policy() -> usize {
 
 /// 设置任务优先级（0..=7）；非法值返回 false。
 pub fn set_priority(slot: usize, prio: u32) -> bool {
-    if prio > MAX_PRIORITY {
+    if slot >= MAX_TASKS || prio > MAX_PRIORITY {
         return false;
     }
     task_at(slot).priority = prio;

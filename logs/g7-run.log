@@ -1,5 +1,5 @@
 --- 启动 QEMU（G7，arm64，-smp 2）---
-内核产物 sha256: 0a786f4487e553860f258898bc5ca50ef3329bfb6c611c951b8f43aa52fd25c0
+内核产物 sha256: 3c3c6ffc9e6359f2a84cc9901bf51c0116d9913205632b8d2f8f1a0464b3f529
 QEMU 退出码: 0
 --- 检查 G1/G2 旧标记（不回归） ---
   [OK] hello world
@@ -73,13 +73,22 @@ QEMU 退出码: 0
   [OK] notify-waiter: timeout ok
   [OK] notify-waiter: exit
   [OK] notify ok
+  [OK] notify-bad: invalid handle signal ok
+  [OK] notify-bad: invalid handle wait ok
+  [OK] notify-bad: permission denied ok
+  [OK] notify-bad: rights enlarge denied ok
+  [OK] notify-bad: bad priority rejected ok
+  [OK] notify-bad: bad policy rejected ok
+  [OK] notify-bad: default priority ok
+  [OK] notify-bad: closed handle rejected ok
+  [OK] notify-bad: exit
   [OK] g6: priority policy started
   [OK] prio: 5
   [OK] prio: 3
   [OK] prio: 1
   [OK] g6 ok
 --- 优先级顺序检查（Priority 策略应按 5 → 3 → 1 运行） ---
-  [OK] 顺序 5 → 3 → 1（行号 98 < 99 < 100）
+  [OK] 顺序 5 → 3 → 1（行号 108 < 109 < 110）
 --- 检查 G7 标记 ---
   [OK] g7: starting secondary core
   [OK] core 1: up
@@ -89,6 +98,7 @@ QEMU 退出码: 0
   [未出现，正常] kernel panic
   [未出现，正常] unexpected
   [未出现，正常] FAILED
+  [未出现，正常] list FAILED (bad entries)
   [未出现，正常] user panic
   [未出现，正常] user task fault
   [未出现，正常] prio: unexpected
@@ -114,13 +124,13 @@ tasks: created 2 user tasks
 tasks: switching to user mode
 user A: hello
 user B: hello
-user B: hello
+user A: hello
 user A: hello
 user B: hello
-user B: exit
-user A: hello
+user B: hello
 user A: exit
-context switches: 10
+user B: exit
+context switches: 9
 all user tasks exited
 g2 ok
 task: created ipc-A (slot 0, entry 0x8000000000)
@@ -150,6 +160,7 @@ task: created memfs (slot 0, entry 0x8000000000)
 task: created memfs-client (slot 1, entry 0x8000000000)
 task: created notify-sender (slot 0, entry 0x8000000000)
 task: created notify-waiter (slot 1, entry 0x8000000000)
+task: created notify-bad (slot 2, entry 0x8000000000)
 g6: notify tasks started
 task: created prio (slot 0, entry 0x8000000000)
 task: created prio (slot 1, entry 0x8000000000)

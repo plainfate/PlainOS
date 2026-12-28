@@ -18,7 +18,10 @@ for f in /mnt/d/plain/kernel-arm64/src/*.rs /mnt/d/plain/kernel-arm64/src/mm/*.r
          /mnt/d/plain/kernel-arm64/build.rs /mnt/d/plain/kernel-arm64/Cargo.toml \
          /mnt/d/plain/kernel-arm64/linker.ld /mnt/d/plain/Cargo.toml /mnt/d/plain/Cargo.lock \
          /mnt/d/plain/.cargo/config.toml /mnt/d/plain/plainmm/src/frame.rs \
-         /mnt/d/plain/plainmm/src/lib.rs /mnt/d/plain/libuser/src/lib.rs \
+         /mnt/d/plain/plainmm/src/lib.rs /mnt/d/plain/plainmm/src/paging.rs \
+         /mnt/d/plain/plainmm/Cargo.toml /mnt/d/plain/libuser/src/lib.rs \
+         /mnt/d/plain/user/notify-bad/src/main.rs \
+         /mnt/d/plain/user/notify-bad/Cargo.toml /mnt/d/plain/user/notify-bad/build.rs \
          /mnt/d/plain/libuser/Cargo.toml /mnt/d/plain/user/user.ld \
          /mnt/d/plain/user/hello-a/src/main.rs /mnt/d/plain/user/hello-b/src/main.rs \
          /mnt/d/plain/user/ipc-a/src/main.rs /mnt/d/plain/user/ipc-b/src/main.rs \
@@ -137,6 +140,11 @@ say "--- 检查 G6 标记 ---"
 for mark in "g6: notify tasks started" "notify-sender: sent 3" \
             "notify-waiter: got 3" "notify-waiter: timeout ok" \
             "notify-waiter: exit" "notify ok" \
+            "notify-bad: invalid handle signal ok" "notify-bad: invalid handle wait ok" \
+            "notify-bad: permission denied ok" "notify-bad: rights enlarge denied ok" \
+            "notify-bad: bad priority rejected ok" "notify-bad: bad policy rejected ok" \
+            "notify-bad: default priority ok" "notify-bad: closed handle rejected ok" \
+            "notify-bad: exit" \
             "g6: priority policy started" "prio: 5" "prio: 3" "prio: 1" "g6 ok"; do
     if grep -qF "$mark" "$LOG"; then
         say "  [OK] $mark"
@@ -158,7 +166,7 @@ else
 fi
 
 say "--- 反向检查：不应出现故障标记 ---"
-for bad in "kernel panic" "unexpected" "FAILED" "user panic" "user task fault" "prio: unexpected"; do
+for bad in "kernel panic" "unexpected" "FAILED" "list FAILED (bad entries)" "user panic" "user task fault" "prio: unexpected"; do
     if grep -qF "$bad" "$LOG"; then
         say "  [意外出现] $bad"
         fail=1

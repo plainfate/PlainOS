@@ -1,0 +1,12 @@
+[package]
+name = "user-notify-bad"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "user-notify-bad"
+path = "src/main.rs"
+
+[dependencies]
+libuser = { path = "../../libuser" }

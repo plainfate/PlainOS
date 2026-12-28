@@ -128,9 +128,11 @@
 - [x] 内核 `start_g5_phase` + `task::finish` phase 3；`tools/run-g5.sh`（G1–G4 标记不回归 + 15 个 G5 标记 + 反向 + 退出码）
 - [x] QEMU 验收：`sh /mnt/d/plain/tools/run-g5.sh` → **通过**，QEMU 退出码 0，日志 `logs/g5-qemu.log`、`logs/g5-run.log`
 - 备注：G5 是简化版：扁平文件名（无目录层级）、固定小容量、不持久化（持久化在 G12 做）
-- [ ] **G5+G6 只读审查（子智能体 `g56-reviewer`，模型 minimax-m3.1-flash）结果：1 条阻塞问题，尚未修复**（用户 2026-12-27 晚叫停，留待恢复后处理）
+- [x] **G5+G6 只读审查（子智能体 `g56-reviewer`，模型 minimax-m3.1-flash）：1 条阻塞问题，已修复（2026-12-29）**
   - **B1（阻塞）**：memfs `list`（op=4）回复格式损坏——`user/memfs/src/main.rs` 里 `p` 从 1 开始写条目，随后 `out[1] = count` 把首个条目的 name_len 覆盖，条目整体错位 1 字节；现有 `memfs-client` 只查 `reply[0]==0 && reply[1]==2`，没解析条目，所以没抓到。修法：`p` 从 2 起、回复长度用 `&out[..p]`、客户端逐条解析名字比对
   - 非阻塞：notify_signal 在等待者已非 Blocked 时会静默丢通知；notify 与 IPC 共用 `ipc_deadline`/`pending_result` 可能残留 waiter；notify.rs/libuser.rs 注释仍写旧语义（“计数留给它取走”）；memfs 的 `static mut FILES` 别名 UB；`set_priority` 未校验槽位下标；调度策略是全局开关任何用户任务可改；Priority 无公平性保证；memfs 短请求状态码语义不对；G6 新系统调用没有错误路径测试（违反 DEVELOPMENT 21.2 规范）；DEVELOPMENT 21.2 表缺 15–20 号、22 章缺通知对象状态机、实现状态行未更新；HANDOFF 第 7 章标题还写 G5；run-g6.sh 过期清单漏 plainmm/paging.rs 等
+  - **已修（2026-12-29）**：B1 memfs list 格式（p 从 2 起、回复长度 `&out[..p]`）；`memfs-client` 逐条解析名字并与 hello.txt / b.txt 比对、校验总长（`list ok` 现在有判别力）；memfs `FILES` 改用 `UnsafeCell` + `files()` 避免别名 UB；`parse_name` 统一校验（截断/空名 → 5，名字太长 → 2）；notify 注释改为“无等待者计数、有等待者直接交付”；`set_priority` 加槽位越界检查；新增 `user/notify-bad` 覆盖 9 条错误路径（非法句柄、权限不足、放大权限、优先级越界、策略越界、默认优先级、关闭后使用）；DEVELOPMENT 21.2 补 15–20 号 + 实现状态行；HANDOFF 第 7 章标题改 G9；run-g6/g7 过期清单补 `plainmm/src/paging.rs`、`plainmm/Cargo.toml`、`user/notify-bad/*`
+  - 仍未做（留待以后）：notify 等待者被其它路径唤醒时残留 waiter / 与 IPC 共用 deadline 的隐患；调度策略全局可改；Priority 无公平性保证；22 章缺通知对象状态机小节
 
 ### G6：异步 IPC 与调度扩展（通过，2026-12-27）
 

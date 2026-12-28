@@ -3,8 +3,8 @@ plainkernel: arm64 G4 (serial service, irq forwarding)
 boot exception level: 1
 frame allocator: initialized
   total pages: 32768
-  reserved pages (kernel): 884
-  free pages: 31884
+  reserved pages (kernel): 902
+  free pages: 31866
 frame allocator: selftest ok
 trap vector: installed
   sctlr_el1.M = 1
@@ -24,13 +24,13 @@ tasks: created 2 user tasks
 tasks: switching to user mode
 user A: hello
 user B: hello
-user B: hello
+user A: hello
 user A: hello
 user B: hello
-user B: exit
-user A: hello
+user B: hello
 user A: exit
-context switches: 10
+user B: exit
+context switches: 9
 all user tasks exited
 g2 ok
 task: created ipc-A (slot 0, entry 0x8000000000)
@@ -85,11 +85,21 @@ memfs-client: exit
 g5 ok
 task: created notify-sender (slot 0, entry 0x8000000000)
 task: created notify-waiter (slot 1, entry 0x8000000000)
+task: created notify-bad (slot 2, entry 0x8000000000)
 g6: notify tasks started
+notify-bad: invalid handle signal ok
+notify-bad: invalid handle wait ok
+notify-bad: permission denied ok
 notify-waiter: got 3
+notify-bad: rights enlarge denied ok
 notify-sender: sent 3
+notify-bad: bad priority rejected ok
+notify-bad: bad policy rejected ok
 notify-waiter: timeout ok
+notify-bad: default priority ok
 notify-waiter: exit
+notify-bad: closed handle rejected ok
+notify-bad: exit
 notify ok
 task: created prio (slot 0, entry 0x8000000000)
 task: created prio (slot 1, entry 0x8000000000)

@@ -185,6 +185,8 @@ static USER_NOTIFY_SENDER: &[u8] =
     include_bytes!("../../target/aarch64-unknown-none/release/user-notify-sender");
 static USER_NOTIFY_WAITER: &[u8] =
     include_bytes!("../../target/aarch64-unknown-none/release/user-notify-waiter");
+static USER_NOTIFY_BAD: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-notify-bad");
 static USER_PRIO: &[u8] =
     include_bytes!("../../target/aarch64-unknown-none/release/user-prio");
 
@@ -200,6 +202,8 @@ pub fn start_g6_phase() -> bool {
     task::handle_install(s, 1, HandleKind::Notification, n, task::RIGHTS_ALL);
     let w = task::create_user_task(USER_NOTIFY_WAITER, "notify-waiter");
     task::handle_install(w, 1, HandleKind::Notification, n, task::RIGHTS_ALL);
+    let b = task::create_user_task(USER_NOTIFY_BAD, "notify-bad");
+    task::handle_install(b, 1, HandleKind::Notification, n, task::RIGHTS_ALL);
     console::write_line("g6: notify tasks started");
     true
 }

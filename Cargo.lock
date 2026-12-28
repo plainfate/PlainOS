@@ -67,6 +67,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "user-notify-bad"
+version = "0.1.0"
+dependencies = [
+ "libuser",
+]
+
+[[package]]
 name = "user-notify-sender"
 version = "0.1.0"
 dependencies = [
