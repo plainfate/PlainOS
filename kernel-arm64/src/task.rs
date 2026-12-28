@@ -529,7 +529,26 @@ fn finish() -> bool {
     if phase == 5 {
         console::write_line("g6 ok");
         PHASE.store(6, Ordering::Relaxed);
-        crate::start_smp_phase();
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        SWITCHES.store(0, Ordering::Relaxed);
+        if crate::start_smp_phase() {
+            return true;
+        }
+        console::exit_success();
+    }
+    if phase == 6 {
+        console::write_line("g9: netd exited");
+        PHASE.store(7, Ordering::Relaxed);
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        SWITCHES.store(0, Ordering::Relaxed);
+        if crate::start_g9_alive_phase() {
+            return true;
+        }
+        console::exit_success();
+    }
+    if phase == 7 {
+        console::write_line("g9 ok");
+        PHASE.store(8, Ordering::Relaxed);
     }
     console::exit_success();
 }

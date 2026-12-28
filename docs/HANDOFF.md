@@ -1,7 +1,7 @@
 # plainkernel 交接文档
 
 > 交接日期：2026-12-27  
-> 当前阶段：**方向已更正为“通用微内核”（arm64 先行、x86_64 随后，长期目标是运行现成的 Linux 程序）**；文档 v0.3；**G0–G7 已完成并通过验收（G7 为最小版）**，下一步是 **G9：网络服务**  
+> 当前阶段：**方向已更正为“通用微内核”（arm64 先行、x86_64 随后，长期目标是运行现成的 Linux 程序）**；文档 v0.3；**G0–G9 已完成并通过验收**，下一步是 **G10：Linux 兼容层 · 起步**  
 > 读者：接手本项目的下一位模型 / 开发者  
 > 配套文档：`docs/DEVELOPMENT.md`（v0.3，27 章 + 附录）、`docs/DECISIONS.md`（已确认决策 D-001 至 D-007）、`PROGRESS.md`（进度与验证记录）
 
@@ -27,9 +27,9 @@
 | 目标架构 | **arm64 先行，x86_64 随后**（QEMU 模拟器） |
 | 长期目标 | 能运行现成的 Linux 程序（用户态兼容层 + 三项加速） |
 | 已完成（旧 RISC-V 路线） | M0（最小启动）、M1（内存与异常基础），16 宿主测试通过，QEMU 9 标记通过 |
-| 已完成（新 arm64 路线） | **G0–G7**：最小启动、内存/异常/定时器、任务/调度/用户态、同步 IPC 与能力、用户态串口服务与中断、内存文件系统、异步通知与优先级调度、多核 SMP（最小版：从核启动+定时器） |
-| 当前正在做 | 自动推进中（用户授权不等确认）；当前 G9 |
-| 下一步 | **G9：网络服务**（arm64） |
+| 已完成（新 arm64 路线） | **G0–G9**：最小启动、内存/异常/定时器、任务/调度/用户态、同步 IPC 与能力、用户态串口服务与中断、内存文件系统、异步通知与优先级调度、多核 SMP（最小版）、网络服务（用户态 virtio-net 原始帧） |
+| 当前正在做 | 自动推进中（用户授权不等确认）；当前 G10 |
+| 下一步 | **G10：Linux 兼容层 · 起步**（arm64） |
 | 旧路线状态 | M0、M1 记录保留；旧 M2 及以后排期作废；RISC-V 专用代码先保留，不再作为验收对象 |
 
 ### 验证结果（旧 RISC-V 路线，交接时实测，仍可复现）
@@ -39,7 +39,7 @@
 - 日志：`logs/m1-qemu.log`
 - M1 独立审查：子智能体 `m1-reviewer` 发现 1 条阻塞问题，已修复，复验结论「通过」
 
-新路线（arm64）**G0–G7 已通过**：最新总验收 `tools/run-g7.sh`（`-smp 2`，G1–G7 标记不回归 + 反向检查 + 退出码 0），日志 `logs/g7-qemu.log`、`logs/g7-run.log`；更早日志保留作历史。
+新路线（arm64）**G0–G9 已通过**：最新总验收 `tools/run-g9.sh`（`-smp 2` + virtio-net，G1–G9 标记不回归 + 反向检查 + 退出码 0），日志 `logs/g9-qemu.log`、`logs/g9-run.log`；更早日志保留作历史。
 
 ---
 
@@ -59,11 +59,11 @@
 & 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-m1.sh
 ```
 
-### 新路线（arm64）验证命令（G7 已通过）
+### 新路线（arm64）验证命令（G9 已通过）
 
 ```powershell
 & 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/build-kernel-arm64.sh
-& 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g7.sh
+& 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g9.sh
 ```
 
 环境已装好：Rust 目标 `aarch64-unknown-none`；`qemu-system-aarch64` 11.0.5；脚本 `tools/g0-install.sh`。
@@ -211,7 +211,7 @@ D:\plain\
 - 教训：压缩指令下 `ebreak` 长度判断（低 2 位 `0b11` 才是 4 字节）——RISC-V 专用。
 - 教训（通用）：验收脚本“正向标记 + 反向断言 + 退出码”；构建失败后不要跑旧二进制。
 
-### 5.4 新路线（arm64）已完成 G0–G7
+### 5.4 新路线（arm64）已完成 G0–G9
 
 见 `docs/DEVELOPMENT.md` 第 15 章 G 系列。
 
@@ -224,7 +224,8 @@ D:\plain\
 - **G5**（2026-12-27 通过）：`user/memfs`（8 槽、名字 ≤16 B、内容 ≤200 B、不持久化）、`user/memfs-client`；IPC 协议 1=创建/覆盖、2=读、3=删除、4=列出、9=退出；日志 `logs/g5-qemu.log`。
 - **G6**（2026-12-27 通过）：`notify.rs` 通知对象（16 槽、计数+等待者）；系统调用 15 notify_create / 16 notify_signal / 17 notify_wait、18 set_priority / 19 sched_set_policy / 20 get_priority；调度策略 RoundRobin/Priority 可切换；`user/notify-sender`、`user/notify-waiter`、`user/prio`；`run-g6.sh` 校验优先级顺序 5→3→1。日志 `logs/g6-qemu.log`。
 - **G7**（2026-12-27 通过，最小版）：`smp.rs` PSCI CPU_ON（`hvc #0`）启动 CPU1，`_secondary_start` 设独立栈 + VBAR + GIC CPU 接口 + 自行使能 PPI 30 + 本核定时器；从核只计数不打印，主核轮询后打印 `g7: core 1 ticks = 3` / `g7 ok`。`run-g7.sh` 用 `-smp 2`。**范围限制：每核调度、IPI、自旋锁、任务表多核安全还没做**。
-- **下一步 G9**：网络服务（用户态 virtio-net 原始帧收发）。
+- **G9**（2026-12-29 通过）：`user/netd` 用户态 virtio-net 驱动（QEMU virt 的 virtio-mmio 是 legacy v1：GuestPageSize/QueueAlign/QueuePFN，virtio-net 头 10 字节）；扫描槽找 DeviceID=1 → 两个队列 → 发 ARP 请求网关 10.0.2.2 → 收到回复；`user/net-alive` 在 netd 退出后运行证明内核不受影响；新系统调用 21 `phys_addr(va)`；`tools/run-g9.sh` 加 `-device virtio-net-device,netdev=n0 -netdev user,id=n0`。日志 `logs/g9-qemu.log`。
+- **下一步 G10**：Linux 兼容层 · 起步（同址翻译库 + 兼容服务 + 最小 Linux 系统调用集，先跑静态 Linux hello world）。
 - **G1 独立审查**（子智能体 `g1-reviewer`，只读）：通过，0 阻塞；非阻塞建议已处理。**已知限制**：`-kernel` 启动时 QEMU 直接进 EL1，EL2→EL1 分支未实测；用 `-machine virt,virtualization=on` 从 EL2 进入时，能打印到 `timer: frequency...` 但 EL1 定时器 IRQ 没送达，G2/SMP 前要补测并核对 `CNTHCTL_EL2/HCR_EL2` 与 GIC 分组/路由。
 
 ---
@@ -260,7 +261,7 @@ D:\plain\
 
 ---
 
-## 7. 下一步：G9（网络服务，arm64）
+## 7. 下一步：G10（Linux 兼容层 · 起步，arm64）
 
 1. 用户态 memfs：目录、文件创建、打开、读写、关闭、删除。
 2. 通过 IPC 提供文件操作协议。
@@ -295,7 +296,7 @@ D:\plain\
 ## 9. 给接手者的开工清单
 
 1. 读 `docs/DEVELOPMENT.md` 第 1–3 章（目标与架构）、第 15 章（G 系列里程碑）、第 26 章（远期）、第 27 章（Linux 兼容层设计）、附录 A（旧路线），以及 `PROGRESS.md`、`docs/DECISIONS.md`。
-2. G0–G7 已完成（`logs/g7-qemu.log`）。下一步 G9：网络服务。
+2. G0–G9 已完成（`logs/g9-qemu.log`）。下一步 G10：Linux 兼容层 · 起步。
 3. 新路线环境已装好：`aarch64-unknown-none` 目标、`qemu-system-aarch64`。
 4. 每阶段更新 `PROGRESS.md`；决策写 `docs/DECISIONS.md`。
 5. 做完一个里程碑后找独立审查子智能体只读审查（每个模型最多一个子智能体），再请项目所有者按步骤验收。
@@ -311,7 +312,7 @@ D:\plain\
 & 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/build-kernel-arm64.sh
 
 # G4 总验收（G1–G4 标记 + 反向检查）
-& 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g7.sh
+& 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g9.sh
 
 # G0 冒烟测试（只查 hello world + 退出码）
 & 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g0.sh
@@ -337,7 +338,7 @@ wsl -d Alpine-3.24.1
 
 ## 11. 当前未决事项（接手后可以问用户）
 
-1. （用户已授权自动推进，不用问）下一步 G9：网络服务。
+1. （用户已授权自动推进，不用问）下一步 G10：Linux 兼容层 · 起步。
 2. Linux 兼容层先支持哪些程序、哪些系统调用？
 3. 多核 SMP 的位置（暂定 G7）、x86_64 移植时间（暂定 G8）。
 4. 图形界面、多用户、持久化文件系统何时开始（暂定 G12 以后）。

@@ -67,6 +67,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "user-net-alive"
+version = "0.1.0"
+dependencies = [
+ "libuser",
+]
+
+[[package]]
+name = "user-netd"
+version = "0.1.0"
+dependencies = [
+ "libuser",
+]
+
+[[package]]
 name = "user-notify-bad"
 version = "0.1.0"
 dependencies = [

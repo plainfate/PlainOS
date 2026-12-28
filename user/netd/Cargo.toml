@@ -1,0 +1,12 @@
+[package]
+name = "user-netd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "user-netd"
+path = "src/main.rs"
+
+[dependencies]
+libuser = { path = "../../libuser" }

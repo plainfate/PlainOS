@@ -89,6 +89,21 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             frame.regs[1] = 0;
             false
         }
+        21 => {
+            // G9 phys_addr(va)：用户虚拟地址 → 物理地址（virtio 队列要用物理地址）
+            let va = frame.regs[0] as usize;
+            match pagetable::user_phys(task::current_l0(), va) {
+                Some(pa) => {
+                    frame.regs[0] = pa as u64;
+                    frame.regs[1] = 0;
+                }
+                None => {
+                    frame.regs[0] = u64::MAX;
+                    frame.regs[1] = ipc::E_INVALID_ARGUMENT;
+                }
+            }
+            false
+        }
         _ => {
             frame.regs[0] = u64::MAX;
             frame.regs[1] = ipc::E_NOT_SUPPORTED;

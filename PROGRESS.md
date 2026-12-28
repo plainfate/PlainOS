@@ -5,7 +5,7 @@
 - 文档：`docs/DEVELOPMENT.md` v0.3（已按新方向重写）；决策记录：`docs/DECISIONS.md`
 - 上次更新日期：2026-12-27
 - 项目名：plainkernel
-- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G7（G7：多核 SMP，最小版）已完成并通过验收**，下一步是 **G9：网络服务**
+- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G9（G9：网络服务 virtio-net 原始帧）已完成并通过验收**，下一步是 **G10：Linux 兼容层 · 起步**
 - 旧路线（RISC-V）M0、M1 已完成，保留为历史（见下）；旧 M2–M8 排期作废
 - 交接文档：`docs/HANDOFF.md`
 - **新目标（2026-12-27 晚，用户确认）**：连续自动推进 G2–G12（去掉 x86_64 移植和图形界面，**做多核 SMP**），全部功能完成后做**第一个发行镜像 PlainOS v0.01**（arm64）。用户授权：每个里程碑做完直接汇报、**不用等确认**；验收用日志+命令，争取画面演示；遇到拿不准的可以再问（已问完两轮）。
@@ -154,6 +154,17 @@
 - 踩坑记录：① `-smp 2` 下 UART SPI 33 默认目标核不是 CPU0 → 在 GICD_ITARGETSR 里把 UART SPI 显式定向到 CPU0；② 从核收不到定时器中断 → PPI 使能位是每核 banked，从核自己再写一次 ISENABLER0 bit30；③ 两核同时写 UART 输出交错 → 从核只计数不打印，由主核统一打印
 - **范围限制（重要）**：G7 只做到“从核能启动、独立跑定时器中断”。**每核调度（从核跑任务）、IPI、自旋锁、全局任务表的多核安全还没做**（当前任务表/调度器仍是单核假设）；多核下调度与 IPC 的并发正确性测试待做。G7 记为“最小版/部分完成”
 
+### G9：网络服务（用户态 virtio-net 原始帧，通过，2026-12-29）
+
+- [x] 内核：`pagetable` 把 virtio-mmio 窗口 `0x0a00_0000` 映射为 2 MiB Device 块；`USER_VIRTIO_BASE = USER_BASE + 0x3000_0000`；新系统调用 21 `phys_addr(va)`（用户 VA → 物理地址，virtqueue 需要物理地址）；`start_g9_phase` 把 4 页设备窗口映射给 netd
+- [x] `user/netd`：用户态 virtio-net 驱动（**legacy virtio-mmio v1**：GuestPageSize=4096、QueueAlign=16、QueuePFN；virtio-net 头 10 字节）；扫描 32 个槽找到 DeviceID=1 → 初始化（ACK/DRIVER/MAC 特性/两个队列 DRIVER_OK）→ 读 MAC → 投 RX 缓冲 → 发 ARP 请求（网关 10.0.2.2）→ 轮询 RX used 环 → 校验回复（ethertype 0x0806、opcode 2）→ 打印 → 退出
+- [x] `user/net-alive`：netd 退出后由内核启动的普通任务（证明服务退出不影响内核）；`task::finish` 增加 phase 6/7（netd → net-alive → `g9 ok`）
+- [x] `tools/run-g9.sh`：`-smp 2` + `-device virtio-net-device,netdev=n0 -netdev user,id=n0`；G1–G7 标记不回归 + 11 个 G9 标记 + 反向 + 退出码
+- [x] QEMU 验收：`sh /mnt/d/plain/tools/run-g9.sh` → **通过**，QEMU 退出码 0，日志 `logs/g9-qemu.log`、`logs/g9-run.log`
+- 输出要点：`netd: virtio-net device found` → `netd: virtio-mmio version 1` → `netd: mac 52:54:00:12:34:56` → `netd: arp request sent` → `netd: got arp reply` → `netd: arp reply from 10.0.2.2` → `netd: exit` → `g9: netd exited` → `g9: net-alive started` → `net-alive: running` ×3 → `net-alive: exit` → `g9 ok`
+- 踩坑记录：① QEMU virt 的 virtio-mmio 是 **legacy v1**（不是 modern v2）——modern 寄存器（QueueReady/64 位队列地址）在 legacy 下写不生效，必须用 GuestPageSize/QueueAlign/QueuePFN；② 设备在 `post_rx` 之后、进入等待循环之前就可能消费了 RX 描述符（used.idx 已经 =1），所以 `wait_rx` 要先看 used 环里有没有帧，不能假设“进入时 idx=0”；③ 两任务同时写串口会交错 → 改成 netd 退出后再启动 net-alive
+- 备注：只做原始帧（ARP 请求/回复），没有 IP/UDP/TCP 协议栈；没做 virtio 中断（轮询 used 环）；网络服务崩溃隔离用“netd 退出后 net-alive 照常运行”演示
+
 ---
 
 ## 历史记录：旧 RISC-V 路线（M0、M1）
@@ -230,4 +241,5 @@
 - [x] G5：内存文件系统（通过，日志 `logs/g5-qemu.log`）
 - [x] G6：异步 IPC 与调度扩展（通过，日志 `logs/g6-qemu.log`）
 - [x] G7：多核 SMP（最小版：从核启动 + 独立定时器；每核调度/IPI/锁待做）
-- [ ] G9–G12：见 `docs/DEVELOPMENT.md` 第 15 章
+- [x] G9：网络服务（通过，日志 `logs/g9-qemu.log`）
+- [ ] G10–G12：见 `docs/DEVELOPMENT.md` 第 15 章

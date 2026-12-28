@@ -263,6 +263,16 @@ pub fn get_priority() -> usize {
     ret
 }
 
+/// 21 phys_addr(va)：用户虚拟地址 → 物理地址（G9：virtio 队列要用物理地址）。
+pub fn phys_addr(va: usize) -> Result<usize, usize> {
+    let (ret, err) = syscall(21, va, 0);
+    if err == 0 {
+        Ok(ret)
+    } else {
+        Err(err)
+    }
+}
+
 extern "C" {
     /// 用户程序自己的 main（由各用户程序提供）。
     fn main() -> !;

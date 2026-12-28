@@ -32,6 +32,10 @@ pub const USER_SPACE_SIZE: usize = 0x4000_0000;
 pub const USER_STACK_TOP: usize = USER_BASE + 0x1000_0000;
 /// G4：串口设备页在用户地址空间里的位置（USER_BASE + 512 MiB）。
 pub const USER_DEVICE_BASE: usize = USER_BASE + 0x2000_0000;
+/// G9：virtio-mmio 设备窗口在用户地址空间里的位置（USER_BASE + 768 MiB，4 页 = 32 个槽）。
+pub const USER_VIRTIO_BASE: usize = USER_BASE + 0x3000_0000;
+/// G9：virtio-mmio 的物理基址（QEMU virt 的 32 个槽，每个 0x200）。
+pub const VIRTIO_MMIO_BASE: usize = 0x0a00_0000;
 
 /// 用户可读写（EL0 可访问）。
 const AP_USER_RW: u64 = 1 << 6;
@@ -147,6 +151,8 @@ pub fn enable() {
     //    （L1[0] 覆盖 0x0000_0000–0x3FFF_FFFF；2 MiB 块号 = 地址 >> 21）
     write_entry(l2_dev, 0x0800_0000 >> 21, 0x0800_0000u64 | BLOCK_DEVICE | DESC_BLOCK);
     write_entry(l2_dev, 0x0900_0000 >> 21, 0x0900_0000u64 | BLOCK_DEVICE | DESC_BLOCK);
+    // G9：virtio-mmio 设备窗口（0x0a00_0000 起 2 MiB 块，覆盖 32 个槽）
+    write_entry(l2_dev, 0x0a00_0000 >> 21, 0x0a00_0000u64 | BLOCK_DEVICE | DESC_BLOCK);
 
     // 4. RAM：每 2 MiB 一个 L3 页表，每页按段设置权限
     let ram_pages = RAM_SIZE / PAGE_SIZE; // 32768
@@ -412,4 +418,9 @@ pub fn user_range_writable(l0: usize, ptr: usize, len: usize) -> bool {
         va += PAGE_SIZE;
     }
     true
+}
+
+/// G9：把用户虚拟地址翻译成物理地址（取末级页描述符的 PA + 页内偏移）。
+pub fn user_phys(l0: usize, va: usize) -> Option<usize> {
+    leaf_entry(l0, va).map(|e| ((e & 0x0000_FFFF_FFFF_F000) as usize) | (va & 0xfff))
 }

@@ -190,6 +190,12 @@ static USER_NOTIFY_BAD: &[u8] =
 static USER_PRIO: &[u8] =
     include_bytes!("../../target/aarch64-unknown-none/release/user-prio");
 
+/// G9：用户态 virtio-net 驱动 + 网络服务退出后仍运行的普通任务。
+static USER_NETD: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-netd");
+static USER_NET_ALIVE: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-net-alive");
+
 /// G6 阶段一：异步通知（一个通知对象，两个任务共享）。
 pub fn start_g6_phase() -> bool {
     use task::HandleKind;
@@ -221,13 +227,14 @@ pub fn start_g6_prio_phase() -> bool {
     true
 }
 
-/// G7 阶段：用 PSCI 启动从核（CPU1），等它跑定时器中断后打印结果并退出。
-pub fn start_smp_phase() -> ! {
+/// G7 阶段：用 PSCI 启动从核（CPU1），等它跑定时器中断后打印结果。
+/// 返回 true 表示已经进入下一阶段（G9 的任务已就绪）；false 表示没有从核（单核运行）该收尾了。
+pub fn start_smp_phase() -> bool {
     console::write_line("g7: starting secondary core");
     if !smp::start_secondary(1) {
         // -smp 1 时没有从核：记录并正常结束（向后兼容单核运行）
         console::write_line("g7: no secondary core (smp 1)");
-        console::exit_success();
+        return false;
     }
     let mut spins = 0u64;
     while smp::secondary_ticks() < 3 && spins < 500_000_000 {
@@ -239,10 +246,34 @@ pub fn start_smp_phase() -> ! {
     console::write_bytes(b"\n");
     if smp::secondary_ticks() >= 3 {
         console::write_line("g7 ok");
-        console::exit_success();
+        return start_g9_phase();
     }
     console::write_line("g7: FAILED (secondary core did not tick)");
     console::exit_failure(1);
+}
+
+/// G9 阶段：把 virtio-mmio 设备窗口（4 页）映射给 netd，启动 netd。
+pub fn start_g9_phase() -> bool {
+    use crate::mm::pagetable;
+
+    let t = task::create_user_task(USER_NETD, "netd");
+    for i in 0..4usize {
+        pagetable::map_user_page(
+            task::task_at(t).l0,
+            pagetable::USER_VIRTIO_BASE + i * 4096,
+            pagetable::VIRTIO_MMIO_BASE + i * 4096,
+            pagetable::PAGE_USER_DEVICE,
+        );
+    }
+    console::write_line("g9: netd started");
+    true
+}
+
+/// G9 第二阶段：netd 退出之后启动普通任务 net-alive（证明服务退出不影响内核）。
+pub fn start_g9_alive_phase() -> bool {
+    let _a = task::create_user_task(USER_NET_ALIVE, "net-alive");
+    console::write_line("g9: net-alive started");
+    true
 }
 
 /// G5 阶段：建端点、启动 memfs 和它的客户端。
