@@ -1,9 +1,10 @@
 # plainkernel 交接文档
 
 > 交接日期：2026-12-27  
-> 当前阶段：**方向已更正为“通用微内核”（arm64 先行、x86_64 随后，长期目标是运行现成的 Linux 程序）**；文档 v0.3；**G0–G10 已完成并通过验收；G11 进行中（部分完成）**：busybox static-PIE 与动态版 busybox（经 ld-musl 解释器）的 sh -c 已跑通；apk 尚未做  
+> 当前阶段：**方向已更正为“通用微内核”（arm64 先行、x86_64 随后，长期目标是运行现成的 Linux 程序）**；文档 v0.3；**G0–G10、G12 已完成并通过验收；G11 进行中（部分完成）**：busybox 动态链接、getdents64、fork/exec/wait4、管道都已跑通；apk 尚未做。**发行镜像 PlainOS v0.01 刚开始**（已探测 GRUB/UEFI，打算写最小 UEFI 加载器）  
 > 读者：接手本项目的下一位模型 / 开发者  
-> 配套文档：`docs/DEVELOPMENT.md`（v0.3，27 章 + 附录）、`docs/DECISIONS.md`（已确认决策 D-001 至 D-007）、`PROGRESS.md`（进度与验证记录）
+> 配套文档：`docs/DEVELOPMENT.md`（v0.3，27 章 + 附录）、`docs/DECISIONS.md`（已确认决策 D-001 至 D-007）、`PROGRESS.md`（进度与验证记录）  
+> git 远程：`origin` = `https://nas.plainfate.top:5246/admin/plain.git`，分支 `main`（已推送）
 
 ---
 
