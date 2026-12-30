@@ -140,7 +140,7 @@ page fault test: ok
 trap: page fault caught
 wx: text write blocked
 timer: frequency 62500000 Hz, interval 625000 ticks
-timer: ticks = 3
+timer: ticks = 4
 timer: irq ok
 g1 ok
 task: created A (slot 0, entry 0x8000000000)
@@ -176,7 +176,7 @@ ipc A: permission denied ok
 ipc A: rights enlarge denied ok
 ipc A: double close ok
 ipc A: exit
-g3 context switches: 7
+g3 context switches: 9
 all ipc tasks exited
 g3 ok
 task: created seriald (slot 0, entry 0x8000000000)
