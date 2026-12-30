@@ -453,6 +453,55 @@ pub fn new_linux_address_space() -> usize {
     l0
 }
 
+/// G11：fork 用 —— 深拷贝一个 Linux 地址空间（用户页逐页复制；设备块共享内核原映射）。
+/// 内存不足时返回 None（不 panic）。
+pub fn clone_linux_address_space(src_l0: usize) -> Option<usize> {
+    if mm::free_pages() < 16 {
+        return None;
+    }
+    let l0 = alloc_zeroed_page();
+    let l1 = alloc_zeroed_page();
+    let l2_dev = alloc_zeroed_page();
+
+    let src_l1 = (read_entry(src_l0, 0) & 0x0000_FFFF_FFFF_F000) as usize;
+    let src_l2 = (read_entry(src_l1, 0) & 0x0000_FFFF_FFFF_F000) as usize;
+    for i in 0..512 {
+        let e = read_entry(src_l2, i);
+        if e == 0 {
+            continue;
+        }
+        if (e & 3) == DESC_BLOCK {
+            // 设备块：共享内核设备映射（EL0 不可访问）
+            write_entry(l2_dev, i, e);
+            continue;
+        }
+        if (e & 3) != DESC_TABLE_OR_PAGE {
+            continue;
+        }
+        // L3 表：深拷贝每个有效页
+        let src_l3 = (e & 0x0000_FFFF_FFFF_F000) as usize;
+        let dst_l3 = alloc_zeroed_page();
+        write_entry(l2_dev, i, (dst_l3 as u64) | DESC_TABLE_OR_PAGE);
+        for j in 0..512 {
+            let pe = read_entry(src_l3, j);
+            if (pe & 3) != DESC_TABLE_OR_PAGE {
+                continue;
+            }
+            let src_pa = (pe & 0x0000_FFFF_FFFF_F000) as usize;
+            let dst_pa = alloc_user_page();
+            // SAFETY: src_pa 是已映射的用户页；dst_pa 是新分配的 4 KiB 页。
+            unsafe {
+                core::ptr::copy_nonoverlapping(src_pa as *const u8, dst_pa as *mut u8, PAGE_SIZE);
+            }
+            write_entry(dst_l3, j, (dst_pa as u64) | (pe & 0xfff));
+        }
+    }
+    write_entry(l1, 0, (l2_dev as u64) | DESC_TABLE_OR_PAGE);
+    write_entry(l1, 1, read_entry(src_l1, 1));
+    write_entry(l0, 0, (l1 as u64) | DESC_TABLE_OR_PAGE);
+    Some(l0)
+}
+
 /// 把 Linux 用户页映射进低地址区（L0[0] → 私有 L1 → 私有 l2_dev 副本，4 KiB 页）。
 pub fn map_linux_page(l0: usize, va: usize, pa: usize, flags: u64) {
     let i0 = (va >> 39) & 0x1ff;

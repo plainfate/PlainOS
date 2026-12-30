@@ -119,6 +119,16 @@ pub struct Task {
     /// G11：Linux 任务的 fd 表（最多 16 个 fd）。0xFF = 未使用；0/1/2 = 标准输入输出。
     pub fd_file: [u8; 16],
     pub fd_pos: [usize; 16],
+    /// G11：父任务槽位（fork 用；usize::MAX = 没有父任务）。
+    pub linux_parent: usize,
+    /// G11：退出码（wait4 用）。
+    pub linux_exit_code: i32,
+    /// G11：是否有退出状态可被父任务回收。
+    pub linux_exited: bool,
+    /// G11：是否正阻塞在 wait4（等待子任务退出）。
+    pub linux_waiting: bool,
+    /// G11：wait4 的 wstatus 用户指针（0 = 没有）。
+    pub linux_wait_status_ptr: usize,
 }
 
 impl Task {
@@ -149,6 +159,11 @@ impl Task {
         linux_mmap_next: 0,
         fd_file: [0xFF; 16],
         fd_pos: [0; 16],
+        linux_parent: usize::MAX,
+        linux_exit_code: 0,
+        linux_exited: false,
+        linux_waiting: false,
+        linux_wait_status_ptr: 0,
     };
 }
 
@@ -370,42 +385,44 @@ fn linux_write_u64(l0: usize, va: usize, v: u64) {
 
 /// 新建一个 Linux 任务：低地址私有页表、加载静态 Linux ELF、映射用户栈、布置
 /// `argc/argv/envp/auxv` 初始栈，返回任务槽位号。
-pub fn create_linux_task(elf: &[u8], name: &'static str, argv: &[&[u8]]) -> usize {
-    let tasks = tasks_mut();
-    let slot = tasks
-        .iter()
-        .position(|t| t.state == TaskState::Unused || t.state == TaskState::Exited)
-        .expect("任务表已满");
-
-    let l0 = pagetable::new_linux_address_space();
+/// 在给定的 Linux 地址空间 `l0` 里装好一个 ELF（含 PT_INTERP 解释器）、映射用户栈、
+/// 布置 `argc/argv/envp/auxv`。返回 (入口地址, 初始 sp)。失败返回 None。
+/// `create_linux_task` 与 `execve` 共用。
+pub fn linux_build_image(
+    l0: usize,
+    elf: &[u8],
+    argv: &[&[u8]],
+    envp: &[&[u8]],
+) -> Option<(usize, usize)> {
     let info = match crate::elf::load_linux(l0, elf) {
         Ok(i) => i,
         Err(err) => {
             console::write_bytes(b"task: Linux ELF load failed: ");
             console::write_line(err.as_str());
-            console::exit_failure(1);
+            return None;
         }
     };
 
     // G11：动态链接 —— 有 PT_INTERP 就把解释器（ld-musl）也装进地址空间。
-    let interp = crate::elf::interp_path(elf).map(|p| {
+    let mut interp: Option<crate::elf::LinuxElfInfo> = None;
+    if let Some(p) = crate::elf::interp_path(elf) {
         let data = match crate::fs::lookup(p) {
             Some(f) => f.data,
             None => {
                 console::write_bytes(b"task: PT_INTERP not found in fs: ");
                 console::write_line(core::str::from_utf8(p).unwrap_or("?"));
-                console::exit_failure(1);
+                return None;
             }
         };
         match crate::elf::load_linux_at(l0, data, Some(0x2800_0000)) {
-            Ok(i) => i,
+            Ok(i) => interp = Some(i),
             Err(err) => {
                 console::write_bytes(b"task: interp ELF load failed: ");
                 console::write_line(err.as_str());
-                console::exit_failure(1);
+                return None;
             }
         }
-    });
+    }
     // 最终入口：有解释器就跳到解释器入口（ld-musl 会去跑主程序）
     let jump_entry = interp.map(|i| i.entry).unwrap_or(info.entry);
     let at_base = interp.map(|i| i.bias).unwrap_or(0);
@@ -431,6 +448,16 @@ pub fn create_linux_task(elf: &[u8], name: &'static str, argv: &[&[u8]]) -> usiz
         argv_ptrs[i] = sp;
     }
     let execfn_ptr = argv_ptrs[0];
+    // G11：环境变量字符串（envp 的每个 "KEY=VALUE"）
+    let mut env_ptrs = [0usize; 8];
+    let envc = core::cmp::min(envp.len(), env_ptrs.len());
+    for i in (0..envc).rev() {
+        let e = envp[i];
+        sp -= e.len() + 1;
+        linux_write(l0, sp, e);
+        linux_write(l0, sp + e.len(), &[0u8]);
+        env_ptrs[i] = sp;
+    }
     let platform = b"aarch64\0";
     sp -= platform.len();
     linux_write(l0, sp, platform);
@@ -465,8 +492,9 @@ pub fn create_linux_task(elf: &[u8], name: &'static str, argv: &[&[u8]]) -> usiz
         (0, 0),              // AT_NULL
     ];
     sp &= !15usize;
-    // 保证最终 sp（指向 argc）16 字节对齐：argc 为偶数时在 auxv 上面多留 8 字节
-    if argc % 2 == 0 {
+    // 保证最终 sp（指向 argc）16 字节对齐：auxv 之后是 3 + argc + envc 个 8 字节字，
+    // (argc + envc) 为偶数时要在 auxv 上面多留 8 字节。
+    if (argc + envc) % 2 == 0 {
         sp -= 8;
     }
     sp -= auxv.len() * 16;
@@ -474,9 +502,13 @@ pub fn create_linux_task(elf: &[u8], name: &'static str, argv: &[&[u8]]) -> usiz
         linux_write_u64(l0, sp + i * 16, *k as u64);
         linux_write_u64(l0, sp + i * 16 + 8, *v as u64);
     }
-    // envp：只有一个 NULL
+    // envp：指针数组 + NULL
     sp -= 8;
     linux_write_u64(l0, sp, 0);
+    for i in (0..envc).rev() {
+        sp -= 8;
+        linux_write_u64(l0, sp, env_ptrs[i] as u64);
+    }
     // argv：指针数组 + NULL
     sp -= 8;
     linux_write_u64(l0, sp, 0);
@@ -487,6 +519,29 @@ pub fn create_linux_task(elf: &[u8], name: &'static str, argv: &[&[u8]]) -> usiz
     // argc
     sp -= 8;
     linux_write_u64(l0, sp, argc as u64);
+
+    Some((jump_entry, sp))
+}
+
+/// 新建一个 Linux 任务：低地址私有页表、加载静态 Linux ELF、映射用户栈、布置
+/// `argc/argv/envp/auxv` 初始栈，返回任务槽位号。
+pub fn create_linux_task(
+    elf: &[u8],
+    name: &'static str,
+    argv: &[&[u8]],
+    envp: &[&[u8]],
+) -> usize {
+    let tasks = tasks_mut();
+    let slot = tasks
+        .iter()
+        .position(|t| t.state == TaskState::Unused || t.state == TaskState::Exited)
+        .expect("任务表已满");
+
+    let l0 = pagetable::new_linux_address_space();
+    let (jump_entry, sp) = match linux_build_image(l0, elf, argv, envp) {
+        Some(v) => v,
+        None => console::exit_failure(1),
+    };
 
     // 内核栈来自静态数组
     let kstack_base = unsafe { (*KSTACKS.0.get())[slot].0.as_ptr() as usize };
@@ -507,7 +562,7 @@ pub fn create_linux_task(elf: &[u8], name: &'static str, argv: &[&[u8]]) -> usiz
     t.kernel_sp = frame_ptr as usize;
     t.kstack_top = kstack_top;
     t.l0 = l0;
-    t.entry = info.entry;
+    t.entry = jump_entry;
     t.name = name;
     t.abi = ABI_LINUX;
     t.linux_brk = 0x3000_0000;
@@ -519,7 +574,7 @@ pub fn create_linux_task(elf: &[u8], name: &'static str, argv: &[&[u8]]) -> usiz
     console::write_bytes(b" (slot ");
     console::write_u64(slot as u64);
     console::write_bytes(b", entry ");
-    console::write_hex(info.entry as u64);
+    console::write_hex(jump_entry as u64);
     console::write_bytes(b", sp ");
     console::write_hex(sp as u64);
     console::write_bytes(b")\n");
@@ -789,10 +844,110 @@ pub fn start() -> ! {
 pub fn exit_current() {
     let cur = CURRENT.load(Ordering::Relaxed);
     if cur != usize::MAX {
-        task_at(cur).state = TaskState::Exited;
+        let t = task_at(cur);
+        t.state = TaskState::Exited;
+        t.linux_exited = true;
         crate::ipc::on_task_exit(cur);
         crate::uart_irq::on_task_exit(cur);
+        // G11：唤醒在 wait4 里等这个子任务的父任务
+        let parent = t.linux_parent;
+        if parent != usize::MAX && parent < MAX_TASKS {
+            let p = task_at(parent);
+            if p.state == TaskState::Blocked && p.linux_waiting {
+                // 把退出状态写到父任务的 wstatus 指针（父任务当前没在运行，用它的页表翻译）
+                let wptr = p.linux_wait_status_ptr;
+                if wptr != 0 {
+                    let status: u32 = ((t.linux_exit_code & 0xff) as u32) << 8;
+                    for i in 0..4 {
+                        if let Some(pa) = pagetable::linux_user_phys(p.l0, wptr + i) {
+                            // SAFETY: 父任务的用户页（内核恒等映射可写）。
+                            unsafe { *(pa as *mut u8) = ((status >> (8 * i)) & 0xff) as u8 };
+                        }
+                    }
+                }
+                p.state = TaskState::Ready;
+                p.pending_result = None;
+                p.ipc_deadline = 0;
+                p.linux_waiting = false;
+                p.linux_wait_status_ptr = 0;
+                p.pending_result = Some(((1000 + cur) as u64, 0));
+            }
+        }
     }
+}
+
+/// G11：fork —— 克隆当前 Linux 任务的地址空间和寄存器现场，返回子任务槽位（失败 None）。
+pub fn fork_linux(frame: &mut TrapFrame) -> Option<usize> {
+    let parent = CURRENT.load(Ordering::Relaxed);
+    let tasks = tasks_mut();
+    let slot = tasks
+        .iter()
+        .position(|t| t.state == TaskState::Unused || t.state == TaskState::Exited)?;
+    let pl0 = tasks[parent].l0;
+    let child_l0 = pagetable::clone_linux_address_space(pl0)?;
+
+    let kstack_base = unsafe { (*KSTACKS.0.get())[slot].0.as_ptr() as usize };
+    let kstack_top = kstack_base + KSTACK_SIZE;
+    let frame_ptr = (kstack_top - core::mem::size_of::<TrapFrame>()) as *mut TrapFrame;
+    // SAFETY: 该内核栈区属于这个新任务，还没被使用。
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            frame as *const TrapFrame,
+            frame_ptr,
+            1,
+        );
+        // 子任务的返回值是 0
+        (*frame_ptr).regs[0] = 0;
+    }
+
+    let mut c = tasks[parent];
+    c.state = TaskState::Ready;
+    c.kernel_sp = frame_ptr as usize;
+    c.kstack_top = kstack_top;
+    c.l0 = child_l0;
+    c.linux_parent = parent;
+    c.linux_exited = false;
+    c.linux_exit_code = 0;
+    c.pending_result = None;
+    c.ipc_deadline = 0;
+    tasks[slot] = c;
+
+    Some(slot)
+}
+
+/// G11：execve —— 用新 ELF 替换当前任务镜像（同一任务、同一内核栈）。
+/// 返回 0 成功；错误返回负 errno。
+pub fn exec_linux(
+    frame: &mut TrapFrame,
+    path: &[u8],
+    argv: &[&[u8]],
+    envp: &[&[u8]],
+) -> i64 {
+    let cur = CURRENT.load(Ordering::Relaxed);
+    let f = match crate::fs::lookup(path) {
+        Some(f) => f,
+        None => return -2, // ENOENT
+    };
+    let new_l0 = pagetable::new_linux_address_space();
+    let (entry, sp) = match linux_build_image(new_l0, f.data, argv, envp) {
+        Some(v) => v,
+        None => return -8, // ENOEXEC
+    };
+    let t = task_at(cur);
+    t.l0 = new_l0;
+    t.entry = entry;
+    t.linux_brk = 0x3000_0000;
+    t.linux_mmap_next = 0x3800_0000;
+    switch_address_space(new_l0);
+
+    // 现场：从新程序入口开始（ELF 入口 / 解释器入口），清寄存器
+    for r in frame.regs.iter_mut() {
+        *r = 0;
+    }
+    frame.elr = entry as u64;
+    frame.sp_el0 = sp as u64;
+    frame.spsr = 0;
+    0
 }
 
 /// 当前任务名（诊断用）。

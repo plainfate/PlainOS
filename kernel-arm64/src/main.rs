@@ -204,7 +204,7 @@ static USER_LINUX_HELLO: &[u8] =
 
 /// G10 阶段：创建一个 Linux 任务，运行静态 Linux hello world。
 pub fn start_g10_phase() -> bool {
-    let _t = task::create_linux_task(USER_LINUX_HELLO, "linux-hello", &[b"linux-hello"]);
+    let _t = task::create_linux_task(USER_LINUX_HELLO, "linux-hello", &[b"linux-hello"], &[]);
     console::write_line("g10: linux-hello started");
     true
 }
@@ -222,8 +222,16 @@ fn init_g11_fs() {
         fs::FileEntry { path: "/lib/ld-musl-aarch64.so.1", data: LD_MUSL },
         fs::FileEntry { path: "/lib/libc.musl-aarch64.so.1", data: LD_MUSL },
         fs::FileEntry { path: "/etc/ld-musl-aarch64.path", data: b"/lib\n" },
+        fs::FileEntry { path: "/bin/busybox", data: USER_BUSYBOX_DYN },
+        fs::FileEntry { path: "/bin/ls", data: USER_BUSYBOX_DYN },
+        fs::FileEntry { path: "/bin/cat", data: USER_BUSYBOX_DYN },
+        fs::FileEntry { path: "/bin/sh", data: USER_BUSYBOX_DYN },
+        fs::FileEntry { path: "/bin/echo", data: USER_BUSYBOX_DYN },
     ]);
 }
+
+/// G11：给 Linux 程序的环境变量（PATH 让 shell 能找到 applet）。
+const G11_ENVP: &[&[u8]] = &[b"PATH=/bin:/sbin:/usr/bin:/usr/sbin", b"HOME=/", b"TERM=dumb"];
 
 /// G11 阶段：运行真正的 busybox（static-PIE）—— `busybox echo hello from busybox`。
 pub fn start_g11_phase() -> bool {
@@ -231,7 +239,8 @@ pub fn start_g11_phase() -> bool {
     let _t = task::create_linux_task(
         USER_BUSYBOX_DYN,
         "busybox",
-        &[b"busybox", b"ls", b"/"],
+        &[b"busybox", b"sh", b"-c", b"ls /; echo done"],
+        G11_ENVP,
     );
     console::write_line("g11: busybox started");
     true

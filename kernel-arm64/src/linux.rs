@@ -13,6 +13,7 @@ use crate::console;
 use crate::fs;
 use crate::mm::pagetable;
 use crate::task;
+use crate::task::TaskState;
 use crate::trap::TrapFrame;
 
 const ENOSYS: i64 = -38;
@@ -47,6 +48,46 @@ fn l0_of_current() -> usize {
 
 fn check_buf(l0: usize, ptr: usize, len: usize) -> bool {
     pagetable::linux_range_ok(l0, ptr, len)
+}
+
+/// 读一个用户指针数组（argv/envp）：最多 8 项，每项 ≤127 字节。返回项数。
+fn read_str_array(
+    l0: usize,
+    ptr: usize,
+    bufs: &mut [[u8; 128]; 8],
+    lens: &mut [usize; 8],
+) -> usize {
+    if ptr == 0 {
+        return 0;
+    }
+    let mut count = 0usize;
+    while count < 8 {
+        let mut raw = [0u8; 8];
+        if !copy_from_user(l0, ptr + count * 8, &mut raw) {
+            break;
+        }
+        let p = u64::from_le_bytes(raw) as usize;
+        if p == 0 {
+            break;
+        }
+        let mut i = 0usize;
+        while i < 127 {
+            let pa = match pagetable::linux_user_phys(l0, p + i) {
+                Some(pa) => pa,
+                None => break,
+            };
+            // SAFETY: pa 是已映射的用户页。
+            let b = unsafe { *(pa as *const u8) };
+            if b == 0 {
+                break;
+            }
+            bufs[count][i] = b;
+            i += 1;
+        }
+        lens[count] = i;
+        count += 1;
+    }
+    count
 }
 
 /// 从用户内存读一个以 NUL 结尾的路径（最多 255 字节）。返回长度（不含 NUL）。
@@ -567,12 +608,14 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
         // ---- 任务生命周期 ----
         93 => {
             // exit(status)
+            task::task_at(cur).linux_exit_code = frame.regs[0] as i32;
             task::exit_current();
             frame.regs[0] = 0;
             return true;
         }
         94 => {
             // exit_group(status)
+            task::task_at(cur).linux_exit_code = frame.regs[0] as i32;
             task::exit_current();
             frame.regs[0] = 0;
             return true;
@@ -679,6 +722,102 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             }
         }
         293 => ENOSYS, // rseq（musl 容忍 ENOSYS）
+        220 => {
+            // clone(flags, stack, parent_tid, child_tid, tls)：只支持 fork（SIGCHLD）
+            let flags = frame.regs[0];
+            let stack = frame.regs[1];
+            if flags & 0x100 != 0 || stack != 0 {
+                ENOSYS // CLONE_VM / 自定义栈（线程）暂不支持
+            } else {
+                match task::fork_linux(frame) {
+                    Some(slot) => (1000 + slot) as i64,
+                    None => -11, // EAGAIN
+                }
+            }
+        }
+        221 => {
+            // execve(path, argv, envp)
+            let path_ptr = frame.regs[0] as usize;
+            let argv_ptr = frame.regs[1] as usize;
+            let envp_ptr = frame.regs[2] as usize;
+            let mut path = [0u8; 256];
+            let n = match read_user_path(l0, path_ptr, &mut path) {
+                Some(n) => n,
+                None => {
+                    frame.regs[0] = EFAULT as u64;
+                    return false;
+                }
+            };
+            let mut argv_bufs = [[0u8; 128]; 8];
+            let mut argv_lens = [0usize; 8];
+            let argc = read_str_array(l0, argv_ptr, &mut argv_bufs, &mut argv_lens);
+            let mut envp_bufs = [[0u8; 128]; 8];
+            let mut envp_lens = [0usize; 8];
+            let envc = if envp_ptr == 0 {
+                0
+            } else {
+                read_str_array(l0, envp_ptr, &mut envp_bufs, &mut envp_lens)
+            };
+            let mut argv: [&[u8]; 8] = [&[]; 8];
+            for i in 0..argc {
+                argv[i] = &argv_bufs[i][..argv_lens[i]];
+            }
+            let mut envp: [&[u8]; 8] = [&[]; 8];
+            for i in 0..envc {
+                envp[i] = &envp_bufs[i][..envp_lens[i]];
+            }
+            let ret = task::exec_linux(frame, &path[..n], &argv[..argc], &envp[..envc]);
+            if ret != 0 {
+                return {
+                    frame.regs[0] = ret as u64;
+                    false
+                };
+            }
+            0
+        }
+        260 => {
+            // wait4(pid, wstatus, options, rusage)
+            let pid = frame.regs[0] as i64;
+            let wptr = frame.regs[1] as usize;
+            let options = frame.regs[2] as usize;
+            let cur_t = task::task_at(cur);
+            // 找已退出的子任务
+            let mut found: Option<usize> = None;
+            for i in 0..task::MAX_TASKS {
+                let c = task::task_at(i);
+                if c.state == TaskState::Exited && c.linux_parent == cur && (pid == -1 || pid == (1000 + i) as i64) {
+                    found = Some(i);
+                    break;
+                }
+            }
+            match found {
+                Some(child) => {
+                    let code = task::task_at(child).linux_exit_code;
+                    if wptr != 0 && check_buf_writable(l0, wptr, 4) {
+                        let status = ((code & 0xff) as u32) << 8;
+                        write_user(l0, wptr, &status.to_le_bytes());
+                    }
+                    let c = task::task_at(child);
+                    c.state = TaskState::Unused;
+                    c.linux_parent = usize::MAX;
+                    c.linux_exited = false;
+                    (1000 + child) as i64
+                }
+                None => {
+                    if options & 1 != 0 {
+                        // WNOHANG：没有已退出的子任务
+                        0
+                    } else {
+                        cur_t.linux_waiting = true;
+                        cur_t.linux_wait_status_ptr = wptr;
+                        cur_t.state = TaskState::Blocked;
+                        cur_t.ipc_deadline = 0;
+                        frame.regs[0] = 0;
+                        return true;
+                    }
+                }
+            }
+        }
         _ => {
             report_unknown(nr);
             ENOSYS

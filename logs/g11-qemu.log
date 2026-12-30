@@ -3,8 +3,8 @@ plainkernel: arm64 G4 (serial service, irq forwarding)
 boot exception level: 1
 frame allocator: initialized
   total pages: 32768
-  reserved pages (kernel): 1443
-  free pages: 31325
+  reserved pages (kernel): 1444
+  free pages: 31324
 frame allocator: selftest ok
 trap vector: installed
   sctlr_el1.M = 1
@@ -15,7 +15,7 @@ page fault test: ok
 trap: page fault caught
 wx: text write blocked
 timer: frequency 62500000 Hz, interval 625000 ticks
-timer: ticks = 4
+timer: ticks = 3
 timer: irq ok
 g1 ok
 task: created A (slot 0, entry 0x8000000000)
@@ -24,13 +24,13 @@ tasks: created 2 user tasks
 tasks: switching to user mode
 user A: hello
 user B: hello
+user B: hello
 user A: hello
 user A: hello
 user B: hello
-user B: hello
-user A: exit
 user B: exit
-context switches: 9
+user A: exit
+context switches: 11
 all user tasks exited
 g2 ok
 task: created ipc-A (slot 0, entry 0x8000000000)
@@ -51,7 +51,7 @@ ipc A: permission denied ok
 ipc A: rights enlarge denied ok
 ipc A: double close ok
 ipc A: exit
-g3 context switches: 9
+g3 context switches: 7
 all ipc tasks exited
 g3 ok
 task: created seriald (slot 0, entry 0x8000000000)
@@ -111,7 +111,7 @@ prio: 1
 g6 ok
 g7: starting secondary core
 core 1: up
-g7: core 1 ticks = 3
+g7: core 1 ticks = 4
 g7 ok
 task: created netd (slot 0, entry 0x8000000000)
 g9: netd started
@@ -151,7 +151,7 @@ hello from linux
 linux: syscall 215 a0=0x38000000 a1=0x1000 a2=0x0
 linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
 g10 ok
-task: created Linux task busybox (slot 0, entry 0x20007500, sp 0x3efffe70)
+task: created Linux task busybox (slot 0, entry 0x28069e5c, sp 0x3efffe10)
 g11: busybox started
 linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
 linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
@@ -159,10 +159,43 @@ linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
 linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
 linux: syscall 226 a0=0x280bf000 a1=0x1000 a2=0x1
 linux: syscall 226 a0=0x200ec000 a1=0x4000 a2=0x1
-linux: syscall 174 a0=0x3efffff3 a1=0x2f a2=0x3efffff2
+linux: syscall 174 a0=0x3effffe2 a1=0x2f a2=0x3effffe1
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 172 a0=0x3efffb90 a1=0x200f0000 a2=0x3efffb60
+linux: syscall 222 a0=0x0 a1=0x2000 a2=0x3
+linux: syscall 135 a0=0x1 a1=0x3efff830 a2=0x0
+linux: syscall 134 a0=0x11 a1=0x3efff810 a2=0x0
+linux: syscall 173 a0=0x38001290 a1=0x4 a2=0x4
+linux: syscall 160 a0=0x3efff9b0 a1=0x38001030 a2=0x200ef000
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 17 a0=0x3effeb00 a1=0x1000 a2=0x200f0248
+linux: syscall 134 a0=0x2 a1=0x0 a2=0x3efffa40
+linux: syscall 134 a0=0x2 a1=0x3efffa20 a2=0x0
+linux: syscall 134 a0=0x3 a1=0x0 a2=0x3efffa40
+linux: syscall 134 a0=0x3 a1=0x3efffa20 a2=0x0
+linux: syscall 134 a0=0xf a1=0x0 a2=0x3efffa40
+linux: syscall 79 a0=0xffffffffffffff9c a1=0x380001b0 a2=0x3efff3a0
+linux: syscall 135 a0=0x0 a1=0x280a1bc0 a2=0x3efff4a0
+linux: syscall 135 a0=0x0 a1=0x280a1bc8 a2=0x3efff3d0
+linux: syscall 220 a0=0x11 a1=0x0 a2=0x0
+linux: syscall 96 a0=0x280c2e88 a1=0x280c2d28 a2=0x280c2000
+linux: syscall 135 a0=0x2 a1=0x3efff3d0 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff3d0 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff4a0 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff4a0 a2=0x0
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff40c a2=0x0
+linux: syscall 134 a0=0x3 a1=0x3efff3b0 a2=0x0
+linux: syscall 221 a0=0x380001e0 a1=0x38000198 a2=0x380001b0
+linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
+linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
+linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
+linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 226 a0=0x280bf000 a1=0x1000 a2=0x1
+linux: syscall 226 a0=0x200ec000 a1=0x4000 a2=0x1
+linux: syscall 174 a0=0x3efffffb a1=0x2f a2=0x3efffffa
 linux: syscall 113 a0=0x0 a1=0x3efffd00 a2=0x3efffd00
 linux: syscall 29 a0=0x0 a1=0x5413 a2=0x3efffca0
-linux: syscall 29 a0=0x1 a1=0x5413 a2=0x3efffd08
 linux: syscall 29 a0=0x1 a1=0x5413 a2=0x3efffd08
 linux: syscall 79 a0=0xffffffffffffff9c a1=0x3efffffe a2=0x3efffbc0
 linux: syscall 56 a0=0xffffffffffffff9c a1=0x3efffffe a2=0xa4000
@@ -188,4 +221,9 @@ etc
 lib
 proc
 linux: syscall 94 a0=0x0 a1=0x0 a2=0x2
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff40c a2=0x1
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff40c a2=0x1
+linux: syscall 64 a0=0x1 a1=0x38000e40 a2=0x5
+done
+linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
 g11 ok
