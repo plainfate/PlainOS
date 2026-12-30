@@ -5,7 +5,7 @@
 - 文档：`docs/DEVELOPMENT.md` v0.3（已按新方向重写）；决策记录：`docs/DECISIONS.md`
 - 上次更新日期：2026-12-27
 - 项目名：plainkernel
-- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G10 已完成并通过验收**；**G11 进行中（部分完成）**：busybox static-PIE 与动态版 busybox（经 ld-musl 解释器）的 `sh -c` 都已跑通；getdents64/clone/execve、apk 尚未做
+- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G10、G12 已完成并通过验收**；**G11 进行中（部分完成）**：busybox 动态链接、getdents64、fork/exec/wait4、管道都已跑通；线程/信号/apk 尚未做
 - 旧路线（RISC-V）M0、M1 已完成，保留为历史（见下）；旧 M2–M8 排期作废
 - 交接文档：`docs/HANDOFF.md`
 - **新目标（2026-12-27 晚，用户确认）**：连续自动推进 G2–G12（去掉 x86_64 移植和图形界面，**做多核 SMP**），全部功能完成后做**第一个发行镜像 PlainOS v0.01**（arm64）。用户授权：每个里程碑做完直接汇报、**不用等确认**；验收用日志+命令，争取画面演示；遇到拿不准的可以再问（已问完两轮）。
@@ -204,6 +204,16 @@
 - [x] **`busybox sh -c "echo hello | tr a-z A-Z"` 成功**：输出 `HELLO`；日志确认用到 pipe2(59)、dup3(24)、clone(220)、execve(221)、wait4(260)；`tools/run-g11.sh` 校验整行 HELLO + 5 个系统调用；QEMU 退出码 0
 - [ ] 还没做：线程（CLONE_VM/共享地址空间）、信号语义、真实文件系统对接（持久化）、热路径白名单、共享页（vDSO 式）、**apk 真联网装软件**
 - 备注：G11 按原标准（“跑 shell 和一批 coreutils；有性能数据”）只是部分完成；apk 需要动态链接 + 文件系统 + 网络协议栈/TLS，距离较远
+
+### G12：持久化文件系统（用户态 virtio-blk + PLAINFS1，通过，2026-12-31）
+
+- [x] `user/pfs`：用户态 **virtio-blk 驱动**（legacy virtio-mmio v1、DeviceID=2、队列 0、描述符链 0=hdr→1=data→2=status、请求类型 0=读 1=写、等 used.idx 变化）+ **PLAINFS1 简单文件系统**（4096 B 块：块 0 超级块 magic "PLAINFS1"；块 1 inode 表 64 项×64 B；块 3 起数据块）
+- [x] 首次启动（磁盘未格式化）：格式化并写入 `hello.txt`（内容 "hello from PLAINFS1"），打印 `pfs: formatting disk`、`pfs: formatted`、`pfs: wrote hello.txt`、`pfs: exit`
+- [x] 第二次启动（同一磁盘镜像）：读超级块识别已有文件系统 → 读 inode 表找到 hello.txt → 读数据块 → 打印 `pfs: read hello from PLAINFS1`、`pfs: persisted ok`、`pfs: exit`
+- [x] 内核：`start_g12_phase`（把 4 页 virtio-mmio 窗口映射给 pfs 任务）、`task::finish` phase 10 → `g12 ok`；`run-g12.sh`：`-drive file=logs/g12-disk.img,if=none,id=hd0,format=raw -device virtio-blk-device,drive=hd0`，**同一磁盘镜像跑两次 QEMU**，两次退出码 0；校验两轮的 G12 标记 + 第 2 轮 G1–G11 不回归（含 HELLO）
+- [x] QEMU 验收：`sh /mnt/d/plain/tools/run-g12.sh` → **通过**；日志 `logs/g12-qemu-1.log`、`logs/g12-qemu-2.log`、`logs/g12-run.log`
+- 踩坑记录：block 请求完成判断用 `used.idx != 0` 会立即返回（第二次请求时 idx 已是 1）→ 改为记录请求前的 `used_before`，等 idx 变化
+- 备注：PLAINFS1 目前只支持一个固定文件 hello.txt 的读写（写死 inode[0]），没有目录/多文件/通用读写接口；G12 里原计划的“真机/图形界面/延迟测量”未做；下一步是发行镜像 PlainOS v0.01
 
 ---
 
