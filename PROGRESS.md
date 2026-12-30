@@ -5,7 +5,7 @@
 - 文档：`docs/DEVELOPMENT.md` v0.3（已按新方向重写）；决策记录：`docs/DECISIONS.md`
 - 上次更新日期：2026-12-27
 - 项目名：plainkernel
-- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G10（G10：Linux 兼容层 · 起步）已完成并通过验收**，下一步是 **G11：Linux 兼容层 · 扩展与加速**
+- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G10 已完成并通过验收**；**G11 进行中（部分完成）**：busybox static-PIE 的 echo 与 `sh -c` 内建 echo 已跑通，动态链接/apk 尚未做
 - 旧路线（RISC-V）M0、M1 已完成，保留为历史（见下）；旧 M2–M8 排期作废
 - 交接文档：`docs/HANDOFF.md`
 - **新目标（2026-12-27 晚，用户确认）**：连续自动推进 G2–G12（去掉 x86_64 移植和图形界面，**做多核 SMP**），全部功能完成后做**第一个发行镜像 PlainOS v0.01**（arm64）。用户授权：每个里程碑做完直接汇报、**不用等确认**；验收用日志+命令，争取画面演示；遇到拿不准的可以再问（已问完两轮）。
@@ -180,6 +180,19 @@
 - 踩坑记录：① Linux 程序在低地址（0x200000），不能放进原生任务的用户区（512 GiB 起）→ 给 Linux 任务建私有的 L1/l2_dev 副本；② `user_phys` 拒绝 L0[0] → Linux 专用 `linux_user_phys`；③ ELF 段不是页对齐的（入口 0x2243a0）→ 拷贝要加页内偏移 `copy_from - va`；④ Rust 启动用 `ppoll`（73）检查标准 fd，返回 -ENOSYS 会触发 `rtabort!` → 实现 ppoll
 - 实测日志：Linux 任务依次调用 set_tid_address(96)、ppoll(73)、rt_sigaction(134)、sigaltstack(132)、rt_sigprocmask(135)、brk(214)、mmap(222)、write(64)→ 打印 `hello from linux`、munmap(215)、exit_group(94)
 - 备注：这是“内核内 Linux ABI 分发”的最小实现（热路径进内核的第一步）；还没有动态链接、线程、信号语义、vDSO 共享页；`DEBUG_LINUX=true` 暂时保留便于 G11 调试
+- [x] G10 审查（子智能体 `g10-reviewer`，模型 kimi-k3.2-flash）：**有 3 条阻塞问题**（跨页用户缓冲按物理连续读、len==0 时对未映射指针 expect panic、brk/mmap 分配失败 expect panic），已修：write 改为逐页 `copy_from_user` 拷贝（≤512 B 分块，不跨页假设）；len==0 直接返回 0；新增 `linux_range_writable`（AP[2:1]==01）并让所有写用户缓冲的系统调用改用它、错误码改 -EFAULT；brk/mmap 映射前用 `ensure_free()` 预检空闲页、`checked_add` 防溢出、mmap 游标在成功后才推进
+- [ ] G10 审查的非阻塞项（未修，留待以后）：brk/mmap 地址重叠与 munmap/mprotect 假成功；ELF 加载边界/失败回收；futex 等桩返回假成功；退出状态被丢弃、`g10 ok` 不能证明 exit_group(0)；DEBUG_LINUX 开着；文档措辞（原 G10 的“同址翻译库 + 兼容服务”未做，已延到 G11，D-012 已记录）
+
+### G11：Linux 兼容层 · 扩展与加速（进行中，部分完成，2026-12-30）
+
+- [x] `elf::load_linux` 支持 **ET_DYN static-PIE**（加载偏置 0x2000_0000，程序自重定位）
+- [x] `task::create_linux_task` 支持 **argv**（任意个数参数；修复了 argc 为偶数时初始栈 16 字节对齐错位——之前 `sp &= !15` 会把 sp 从 argc 挪到 argv[0]）
+- [x] 下载 Alpine 官方 aarch64 `busybox-static`（v1.37.0-r35，1.1 MB，static-PIE）放 `vendor/busybox.static`（`tools/g11-fetch-busybox.sh`，清华 TUNA 镜像）
+- [x] **busybox echo 跑通**：`busybox echo hello from busybox` → `hello from busybox`
+- [x] **busybox shell 跑通**：`busybox sh -c "echo hello from shell"` → `hello from shell`（调用 96/174/214/222/172/135/134/173/160/17/64/94 等 Linux 系统调用）
+- [x] `tools/run-g11.sh`：G1–G10 不回归 + G11 标记（`g11: busybox started`、`task: created Linux task busybox`、`hello from shell`、`g11 ok`）+ 反向 + 退出码；QEMU 退出码 0，日志 `logs/g11-qemu.log`、`logs/g11-run.log`
+- [ ] 还没做：动态链接（ld-musl-aarch64.so.1 / PT_INTERP 加载器）、openat/read/getdents64/clone/execve 等系统调用、文件系统对接、线程/信号语义、热路径白名单、共享页（vDSO 式）、apk 真联网装软件
+- 备注：G11 按原标准（“跑 shell 和一批 coreutils；有性能数据”）只是部分完成；apk 需要动态链接 + 文件系统 + 网络协议栈/TLS，距离较远
 
 ---
 
@@ -259,4 +272,5 @@
 - [x] G7：多核 SMP（最小版：从核启动 + 独立定时器；每核调度/IPI/锁待做）
 - [x] G9：网络服务（通过，日志 `logs/g9-qemu.log`）
 - [x] G10：Linux 兼容层 · 起步（通过，日志 `logs/g10-qemu.log`）
-- [ ] G11–G12：见 `docs/DEVELOPMENT.md` 第 15 章
+- [ ] G11：Linux 兼容层 · 扩展与加速（部分完成：busybox static-PIE echo + sh -c 内建 echo 跑通）
+- [ ] G12：持久化文件系统（virtio-blk）与发行镜像（见 `docs/DEVELOPMENT.md` 第 15 章）

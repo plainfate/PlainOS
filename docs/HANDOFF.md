@@ -1,7 +1,7 @@
 # plainkernel 交接文档
 
 > 交接日期：2026-12-27  
-> 当前阶段：**方向已更正为“通用微内核”（arm64 先行、x86_64 随后，长期目标是运行现成的 Linux 程序）**；文档 v0.3；**G0–G10 已完成并通过验收**，下一步是 **G11：Linux 兼容层 · 扩展与加速**  
+> 当前阶段：**方向已更正为“通用微内核”（arm64 先行、x86_64 随后，长期目标是运行现成的 Linux 程序）**；文档 v0.3；**G0–G10 已完成并通过验收；G11 进行中（部分完成）**：busybox static-PIE 的 echo / sh -c 已跑通，动态链接与 apk 尚未做  
 > 读者：接手本项目的下一位模型 / 开发者  
 > 配套文档：`docs/DEVELOPMENT.md`（v0.3，27 章 + 附录）、`docs/DECISIONS.md`（已确认决策 D-001 至 D-007）、`PROGRESS.md`（进度与验证记录）
 
@@ -28,8 +28,8 @@
 | 长期目标 | 能运行现成的 Linux 程序（用户态兼容层 + 三项加速） |
 | 已完成（旧 RISC-V 路线） | M0（最小启动）、M1（内存与异常基础），16 宿主测试通过，QEMU 9 标记通过 |
 | 已完成（新 arm64 路线） | **G0–G10**：最小启动、内存/异常/定时器、任务/调度/用户态、同步 IPC 与能力、用户态串口服务与中断、内存文件系统、异步通知与优先级调度、多核 SMP（最小版）、网络服务（virtio-net 原始帧）、Linux 兼容层起步（静态 Linux hello world） |
-| 当前正在做 | 自动推进中（用户授权不等确认）；当前 G11 |
-| 下一步 | **G11：Linux 兼容层 · 扩展与加速**（arm64） |
+| 当前正在做 | G11（进行中，部分完成）：busybox static-PIE echo + sh -c 跑通；动态链接/apk 待做 |
+| 下一步 | **G11 剩余**：动态链接（PT_INTERP）、openat/read/getdents64/clone/execve 等系统调用、文件系统、apk 联网装软件；然后 G12 与发行镜像 |
 | 旧路线状态 | M0、M1 记录保留；旧 M2 及以后排期作废；RISC-V 专用代码先保留，不再作为验收对象 |
 
 ### 验证结果（旧 RISC-V 路线，交接时实测，仍可复现）
@@ -39,7 +39,7 @@
 - 日志：`logs/m1-qemu.log`
 - M1 独立审查：子智能体 `m1-reviewer` 发现 1 条阻塞问题，已修复，复验结论「通过」
 
-新路线（arm64）**G0–G10 已通过**：最新总验收 `tools/run-g10.sh`（`-smp 2` + virtio-net，G1–G10 标记不回归 + 反向检查 + 退出码 0），日志 `logs/g10-qemu.log`、`logs/g10-run.log`；更早日志保留作历史。
+新路线（arm64）**G0–G10 已通过，G11 部分完成**：最新验收 `tools/run-g11.sh`（G1–G11 标记不回归 + 反向检查 + 退出码 0，日志 `logs/g11-qemu.log`、`logs/g11-run.log`）。G11 目前只跑到 busybox 的 echo 与 `sh -c` 内建 echo，动态链接与 apk 未做。
 
 ---
 
@@ -59,11 +59,11 @@
 & 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-m1.sh
 ```
 
-### 新路线（arm64）验证命令（G10 已通过）
+### 新路线（arm64）验证命令（G11 部分完成）
 
 ```powershell
 & 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/build-kernel-arm64.sh
-& 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g10.sh
+& 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g11.sh
 ```
 
 环境已装好：Rust 目标 `aarch64-unknown-none`；`qemu-system-aarch64` 11.0.5；脚本 `tools/g0-install.sh`。
@@ -211,7 +211,7 @@ D:\plain\
 - 教训：压缩指令下 `ebreak` 长度判断（低 2 位 `0b11` 才是 4 字节）——RISC-V 专用。
 - 教训（通用）：验收脚本“正向标记 + 反向断言 + 退出码”；构建失败后不要跑旧二进制。
 
-### 5.4 新路线（arm64）已完成 G0–G10
+### 5.4 新路线（arm64）已完成 G0–G10，G11 部分完成
 
 见 `docs/DEVELOPMENT.md` 第 15 章 G 系列。
 
@@ -262,7 +262,7 @@ D:\plain\
 
 ---
 
-## 7. 下一步：G11（Linux 兼容层 · 扩展与加速，arm64）
+## 7. 下一步：G11 剩余（动态链接 / 文件系统 / apk，arm64）
 
 1. 用户态 memfs：目录、文件创建、打开、读写、关闭、删除。
 2. 通过 IPC 提供文件操作协议。
@@ -297,7 +297,7 @@ D:\plain\
 ## 9. 给接手者的开工清单
 
 1. 读 `docs/DEVELOPMENT.md` 第 1–3 章（目标与架构）、第 15 章（G 系列里程碑）、第 26 章（远期）、第 27 章（Linux 兼容层设计）、附录 A（旧路线），以及 `PROGRESS.md`、`docs/DECISIONS.md`。
-2. G0–G10 已完成（`logs/g10-qemu.log`）。下一步 G11：Linux 兼容层 · 扩展与加速。
+2. G0–G10 已完成，G11 部分完成（`logs/g11-qemu.log`：busybox echo / sh -c）。G11 剩余：动态链接、文件系统、apk。
 3. 新路线环境已装好：`aarch64-unknown-none` 目标、`qemu-system-aarch64`。
 4. 每阶段更新 `PROGRESS.md`；决策写 `docs/DECISIONS.md`。
 5. 做完一个里程碑后找独立审查子智能体只读审查（每个模型最多一个子智能体），再请项目所有者按步骤验收。
@@ -313,7 +313,7 @@ D:\plain\
 & 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/build-kernel-arm64.sh
 
 # G4 总验收（G1–G4 标记 + 反向检查）
-& 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g10.sh
+& 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g11.sh
 
 # G0 冒烟测试（只查 hello world + 退出码）
 & 'C:\Program Files\WSL\wsl.exe' -d 'Alpine-3.24.1' -- sh /mnt/d/plain/tools/run-g0.sh
