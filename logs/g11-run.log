@@ -1,5 +1,5 @@
 --- 启动 QEMU（G11，arm64，-smp 2 + virtio-net）---
-内核产物 sha256: 4b286fcd0f9247ef981d6206132a62fc8df3ec1ade054de4c8870f98f2d33153
+内核产物 sha256: 26271994e02afbc93f766abdea653660111ded493340f312cc14b7d7f1cb777d
 QEMU 退出码: 0
 --- 检查 G1/G2 旧标记（不回归） ---
   [OK] hello world
@@ -139,7 +139,7 @@ page fault test: ok
 trap: page fault caught
 wx: text write blocked
 timer: frequency 62500000 Hz, interval 625000 ticks
-timer: ticks = 3
+timer: ticks = 4
 timer: irq ok
 g1 ok
 task: created A (slot 0, entry 0x8000000000)
@@ -148,22 +148,22 @@ tasks: created 2 user tasks
 tasks: switching to user mode
 user A: hello
 user B: hello
-user A: hello
-user A: hello
-user A: exit
 user B: hello
+user A: hello
+user A: hello
 user B: hello
 user B: exit
-context switches: 7
+user A: exit
+context switches: 11
 all user tasks exited
 g2 ok
 task: created ipc-A (slot 0, entry 0x8000000000)
 task: created ipc-B (slot 1, entry 0x8000000000)
 ipc: endpoints created; ipc tasks started
 ipc B: got ping
+ipc B: replied pong
 ipc A: got pong
 ipc A: invalid handle ok
-ipc B: replied pong
 ipc A: invalid length ok
 ipc A: timeout ok
 ipc B: got ep2 message
@@ -175,7 +175,7 @@ ipc A: permission denied ok
 ipc A: rights enlarge denied ok
 ipc A: double close ok
 ipc A: exit
-g3 context switches: 11
+g3 context switches: 9
 all ipc tasks exited
 g3 ok
 task: created seriald (slot 0, entry 0x8000000000)
@@ -192,5 +192,5 @@ task: created prio (slot 2, entry 0x8000000000)
 task: created netd (slot 0, entry 0x8000000000)
 task: created net-alive (slot 0, entry 0x8000000000)
 task: created Linux task linux-hello (slot 0, entry 0x2243a0, sp 0x3efffe80)
-task: created Linux task busybox (slot 0, entry 0x20004524, sp 0x3efffe50)
+task: created Linux task busybox (slot 0, entry 0x20007500, sp 0x3efffe50)
 G11 验收：通过

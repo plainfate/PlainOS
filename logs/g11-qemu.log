@@ -3,8 +3,8 @@ plainkernel: arm64 G4 (serial service, irq forwarding)
 boot exception level: 1
 frame allocator: initialized
   total pages: 32768
-  reserved pages (kernel): 1312
-  free pages: 31456
+  reserved pages (kernel): 1442
+  free pages: 31326
 frame allocator: selftest ok
 trap vector: installed
   sctlr_el1.M = 1
@@ -15,7 +15,7 @@ page fault test: ok
 trap: page fault caught
 wx: text write blocked
 timer: frequency 62500000 Hz, interval 625000 ticks
-timer: ticks = 3
+timer: ticks = 4
 timer: irq ok
 g1 ok
 task: created A (slot 0, entry 0x8000000000)
@@ -24,22 +24,22 @@ tasks: created 2 user tasks
 tasks: switching to user mode
 user A: hello
 user B: hello
-user A: hello
-user A: hello
-user A: exit
 user B: hello
+user A: hello
+user A: hello
 user B: hello
 user B: exit
-context switches: 7
+user A: exit
+context switches: 11
 all user tasks exited
 g2 ok
 task: created ipc-A (slot 0, entry 0x8000000000)
 task: created ipc-B (slot 1, entry 0x8000000000)
 ipc: endpoints created; ipc tasks started
 ipc B: got ping
+ipc B: replied pong
 ipc A: got pong
 ipc A: invalid handle ok
-ipc B: replied pong
 ipc A: invalid length ok
 ipc A: timeout ok
 ipc B: got ep2 message
@@ -51,7 +51,7 @@ ipc A: permission denied ok
 ipc A: rights enlarge denied ok
 ipc A: double close ok
 ipc A: exit
-g3 context switches: 11
+g3 context switches: 9
 all ipc tasks exited
 g3 ok
 task: created seriald (slot 0, entry 0x8000000000)
@@ -111,7 +111,7 @@ prio: 1
 g6 ok
 g7: starting secondary core
 core 1: up
-g7: core 1 ticks = 4
+g7: core 1 ticks = 3
 g7 ok
 task: created netd (slot 0, entry 0x8000000000)
 g9: netd started
@@ -151,29 +151,31 @@ hello from linux
 linux: syscall 215 a0=0x38000000 a1=0x1000 a2=0x0
 linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
 g10 ok
-task: created Linux task busybox (slot 0, entry 0x20004524, sp 0x3efffe50)
+task: created Linux task busybox (slot 0, entry 0x20007500, sp 0x3efffe50)
 g11: busybox started
-linux: syscall 96 a0=0x20122118 a1=0x1 a2=0x81fff81f807fffff
-linux: syscall 174 a0=0x3effffdc a1=0x2f a2=0x3effffdb
+linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
 linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
 linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
 linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 226 a0=0x280bf000 a1=0x1000 a2=0x1
+linux: syscall 226 a0=0x200ec000 a1=0x4000 a2=0x1
+linux: syscall 174 a0=0x3effffdc a1=0x2f a2=0x3effffdb
 linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
 linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
-linux: syscall 172 a0=0x3efffbd0 a1=0x20121000 a2=0x3efffba0
+linux: syscall 172 a0=0x3efffbd0 a1=0x200f0000 a2=0x3efffba0
 linux: syscall 222 a0=0x0 a1=0x2000 a2=0x3
-linux: syscall 135 a0=0x1 a1=0x3efff880 a2=0x0
-linux: syscall 134 a0=0x11 a1=0x3efff860 a2=0x0
+linux: syscall 135 a0=0x1 a1=0x3efff870 a2=0x0
+linux: syscall 134 a0=0x11 a1=0x3efff850 a2=0x0
 linux: syscall 173 a0=0x38001290 a1=0x4 a2=0x4
+linux: syscall 160 a0=0x3efff9f0 a1=0x38001030 a2=0x200ef000
 linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
-linux: syscall 160 a0=0x3efff9f0 a1=0x38001030 a2=0x27
-linux: syscall 17 a0=0x3effeb40 a1=0x1000 a2=0x0
-linux: syscall 134 a0=0x2 a1=0x0 a2=0x3efffa90
-linux: syscall 134 a0=0x2 a1=0x3efffa70 a2=0x0
-linux: syscall 134 a0=0x3 a1=0x0 a2=0x3efffa90
-linux: syscall 134 a0=0x3 a1=0x3efffa70 a2=0x0
-linux: syscall 134 a0=0xf a1=0x0 a2=0x3efffa90
-linux: syscall 64 a0=0x1 a1=0x38004490 a2=0x11
+linux: syscall 17 a0=0x3effeb40 a1=0x1000 a2=0x200f0248
+linux: syscall 134 a0=0x2 a1=0x0 a2=0x3efffa80
+linux: syscall 134 a0=0x2 a1=0x3efffa60 a2=0x0
+linux: syscall 134 a0=0x3 a1=0x0 a2=0x3efffa80
+linux: syscall 134 a0=0x3 a1=0x3efffa60 a2=0x0
+linux: syscall 134 a0=0xf a1=0x0 a2=0x3efffa80
+linux: syscall 64 a0=0x1 a1=0x380040a0 a2=0x11
 hello from shell
 linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
 g11 ok

@@ -10,6 +10,7 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::console;
+use crate::fs;
 use crate::mm::pagetable;
 use crate::task;
 use crate::trap::TrapFrame;
@@ -46,6 +47,42 @@ fn l0_of_current() -> usize {
 
 fn check_buf(l0: usize, ptr: usize, len: usize) -> bool {
     pagetable::linux_range_ok(l0, ptr, len)
+}
+
+/// 从用户内存读一个以 NUL 结尾的路径（最多 255 字节）。返回长度（不含 NUL）。
+fn read_user_path(l0: usize, ptr: usize, out: &mut [u8; 256]) -> Option<usize> {
+    let mut i = 0usize;
+    while i < out.len() {
+        let pa = pagetable::linux_user_phys(l0, ptr + i)?;
+        // SAFETY: pa 是已映射的用户页（逐页翻译）。
+        let b = unsafe { *(pa as *const u8) };
+        if b == 0 {
+            return Some(i);
+        }
+        out[i] = b;
+        i += 1;
+    }
+    None
+}
+
+/// 分配一个 fd（3..16）。
+fn fd_alloc(t: &mut task::Task) -> Option<usize> {
+    for fd in 3..16usize {
+        if t.fd_file[fd] == 0xFF {
+            return Some(fd);
+        }
+    }
+    None
+}
+
+/// 往用户内存写一个 aarch64 的 `struct stat`（128 字节）。
+fn write_stat(l0: usize, buf: usize, mode: u32, size: u64) {
+    let mut st = [0u8; 128];
+    st[16..20].copy_from_slice(&mode.to_le_bytes());
+    st[20..24].copy_from_slice(&1u32.to_le_bytes()); // st_nlink
+    st[48..56].copy_from_slice(&size.to_le_bytes());
+    st[56..60].copy_from_slice(&4096u32.to_le_bytes()); // st_blksize
+    write_user(l0, buf, &st);
 }
 
 /// 写目标必须可写（G10 审查：只查 EL0 可读会绕过用户页只读保护）。
@@ -141,16 +178,140 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             }
         }
         63 => {
-            // read(fd, buf, len) → 暂时返回 EOF
-            0
-        }
-        62 => 0,  // lseek
-        57 => 0,  // close
-        56 => ENOENT, // openat
-        25 => {
-            // fcntl(fd, cmd, arg)：0/1/2 当作已打开的标准 fd
+            // read(fd, buf, len)
             let fd = frame.regs[0] as i64;
-            if (0..=2).contains(&fd) { 0 } else { EBADF }
+            let buf = frame.regs[1] as usize;
+            let len = frame.regs[2] as usize;
+            if fd < 3 || fd >= 16 || !check_buf_writable(l0, buf, len) {
+                if fd == 0 {
+                    0 // stdin：EOF
+                } else {
+                    EBADF
+                }
+            } else {
+                let t = task::task_at(cur);
+                let fi = t.fd_file[fd as usize];
+                if fi == 0xFF {
+                    EBADF
+                } else if let Some(f) = fs::by_index(fi as usize) {
+                    let pos = t.fd_pos[fd as usize];
+                    if pos >= f.data.len() {
+                        0
+                    } else {
+                        let n = core::cmp::min(len, f.data.len() - pos);
+                        write_user(l0, buf, &f.data[pos..pos + n]);
+                        t.fd_pos[fd as usize] = pos + n;
+                        n as i64
+                    }
+                } else {
+                    EBADF
+                }
+            }
+        }
+        67 => {
+            // pread64(fd, buf, count, offset)：从 offset 读，不改变文件位置
+            let fd = frame.regs[0] as i64;
+            let buf = frame.regs[1] as usize;
+            let len = frame.regs[2] as usize;
+            let off = frame.regs[3] as usize;
+            if fd < 3 || fd >= 16 || !check_buf_writable(l0, buf, len) {
+                EBADF
+            } else {
+                let fi = task::task_at(cur).fd_file[fd as usize];
+                if fi == 0xFF {
+                    EBADF
+                } else if let Some(f) = fs::by_index(fi as usize) {
+                    if off >= f.data.len() {
+                        0
+                    } else {
+                        let n = core::cmp::min(len, f.data.len() - off);
+                        write_user(l0, buf, &f.data[off..off + n]);
+                        n as i64
+                    }
+                } else {
+                    EBADF
+                }
+            }
+        }
+        62 => {
+            // lseek(fd, offset, whence)
+            let fd = frame.regs[0] as i64;
+            let off = frame.regs[1] as i64;
+            let whence = frame.regs[2] as usize;
+            if fd < 3 || fd >= 16 {
+                EBADF
+            } else {
+                let t = task::task_at(cur);
+                let fi = t.fd_file[fd as usize];
+                if fi == 0xFF {
+                    EBADF
+                } else {
+                    let size = fs::by_index(fi as usize).map(|f| f.data.len()).unwrap_or(0) as i64;
+                    let base = match whence {
+                        0 => 0,
+                        1 => t.fd_pos[fd as usize] as i64,
+                        2 => size,
+                        _ => {
+                            frame.regs[0] = EINVAL as u64;
+                            return false;
+                        }
+                    };
+                    let newpos = base + off;
+                    if newpos < 0 {
+                        EINVAL
+                    } else {
+                        t.fd_pos[fd as usize] = newpos as usize;
+                        newpos
+                    }
+                }
+            }
+        }
+        57 => {
+            // close(fd)
+            let fd = frame.regs[0] as i64;
+            if fd >= 3 && fd < 16 && task::task_at(cur).fd_file[fd as usize] != 0xFF {
+                let t = task::task_at(cur);
+                t.fd_file[fd as usize] = 0xFF;
+                t.fd_pos[fd as usize] = 0;
+                0
+            } else if (0..=2).contains(&fd) {
+                0
+            } else {
+                EBADF
+            }
+        }
+        56 => {
+            // openat(dirfd, path, flags, mode)：只查内嵌只读文件表
+            let path_ptr = frame.regs[1] as usize;
+            let mut path = [0u8; 256];
+            match read_user_path(l0, path_ptr, &mut path) {
+                Some(n) => match fs::index_of(&path[..n]) {
+                    Some(idx) => {
+                        let t = task::task_at(cur);
+                        match fd_alloc(t) {
+                            Some(fd) => {
+                                t.fd_file[fd] = idx as u8;
+                                t.fd_pos[fd] = 0;
+                                fd as i64
+                            }
+                            None => ENOMEM,
+                        }
+                    }
+                    None => ENOENT,
+                },
+                None => EFAULT,
+            }
+        }
+        25 => {
+            // fcntl(fd, cmd, arg)：0/1/2 或已打开的文件 fd 都算有效
+            let fd = frame.regs[0] as i64;
+            if (0..=2).contains(&fd) {
+                0
+            } else if fd >= 3 && fd < 16 && task::task_at(cur).fd_file[fd as usize] != 0xFF {
+                0
+            } else {
+                EBADF
+            }
         }
         29 => ENOTTY, // ioctl
         73 => {
@@ -167,17 +328,79 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             0
         }
         80 => {
-            // fstat(fd, statbuf)：写全 0（128 字节的 aarch64 struct stat），返回 0
+            // fstat(fd, statbuf)
+            let fd = frame.regs[0] as i64;
             let buf = frame.regs[1] as usize;
             if check_buf_writable(l0, buf, 128) {
-                write_user(l0, buf, &[0u8; 128]);
-                0
+                if (0..=2).contains(&fd) {
+                    write_stat(l0, buf, 0o020666, 0);
+                    0
+                } else if fd >= 3 && fd < 16 {
+                    let fi = task::task_at(cur).fd_file[fd as usize];
+                    if fi != 0xFF {
+                        if let Some(f) = fs::by_index(fi as usize) {
+                            write_stat(l0, buf, 0o100644, f.data.len() as u64);
+                            0
+                        } else {
+                            EBADF
+                        }
+                    } else {
+                        EBADF
+                    }
+                } else {
+                    EBADF
+                }
             } else {
                 EFAULT
             }
         }
-        79 => ENOENT, // newfstatat
-        78 => ENOENT, // readlinkat
+        79 => {
+            // newfstatat(dirfd, path, statbuf, flags)
+            let dirfd = frame.regs[0] as i64;
+            let path_ptr = frame.regs[1] as usize;
+            let buf = frame.regs[2] as usize;
+            if !check_buf_writable(l0, buf, 128) {
+                EFAULT
+            } else {
+                let mut path = [0u8; 256];
+                let n = read_user_path(l0, path_ptr, &mut path).unwrap_or(0);
+                let f = if n == 0 && dirfd >= 3 && dirfd < 16 {
+                    let fi = task::task_at(cur).fd_file[dirfd as usize];
+                    if fi != 0xFF { fs::by_index(fi as usize) } else { None }
+                } else {
+                    fs::lookup(&path[..n])
+                };
+                match f {
+                    Some(f) => {
+                        write_stat(l0, buf, 0o100644, f.data.len() as u64);
+                        0
+                    }
+                    None => ENOENT,
+                }
+            }
+        }
+        78 => {
+            // readlinkat(dirfd, path, buf, bufsiz)
+            let path_ptr = frame.regs[1] as usize;
+            let buf = frame.regs[2] as usize;
+            let bufsiz = frame.regs[3] as usize;
+            let mut path = [0u8; 256];
+            match read_user_path(l0, path_ptr, &mut path) {
+                Some(n) => match fs::readlink(&path[..n]) {
+                    Some(target) => {
+                        let m = core::cmp::min(target.len(), bufsiz);
+                        if check_buf_writable(l0, buf, m) {
+                            write_user(l0, buf, &target[..m]);
+                            m as i64
+                        } else {
+                            EFAULT
+                        }
+                    }
+                    None => ENOENT,
+                },
+                None => EFAULT,
+            }
+        }
         61 => ENOENT, // getdents64
         17 => ENOENT, // getcwd
 
@@ -333,13 +556,14 @@ fn sys_brk(frame: &mut TrapFrame, cur: usize) -> i64 {
     addr as i64
 }
 
-/// mmap(addr, len, prot, flags, fd, offset)：只支持匿名映射（MAP_ANONYMOUS）。
+/// mmap(addr, len, prot, flags, fd, offset)：匿名映射 + 内嵌文件映射（动态链接器用）。
 fn sys_mmap(frame: &mut TrapFrame, cur: usize) -> i64 {
     let addr = frame.regs[0] as usize;
     let len = frame.regs[1] as usize;
     let _prot = frame.regs[2] as usize;
     let _flags = frame.regs[3] as usize;
-    let _fd = frame.regs[4] as i64;
+    let fd = frame.regs[4] as i64;
+    let file_off = frame.regs[5] as usize;
     if len == 0 || len > 64 * 1024 * 1024 {
         return EINVAL;
     }
@@ -368,10 +592,28 @@ fn sys_mmap(frame: &mut TrapFrame, cur: usize) -> i64 {
         // 只在请求确实可行之后才推进游标
         t.linux_mmap_next = end;
     }
+    // 文件映射（fd >= 3）：把文件内容拷进页里（动态链接器映射 libc 用）
+    let file = if fd >= 3 && fd < 16 {
+        let fi = t.fd_file[fd as usize];
+        if fi != 0xFF { fs::by_index(fi as usize) } else { None }
+    } else {
+        None
+    };
     let mut va = base;
     while va < end {
-        if !pagetable::linux_user_page_ok(t.l0, va) {
-            pagetable::linux_map_new_page(t.l0, va, pagetable::PAGE_USER_RW);
+        let pa = match pagetable::linux_user_phys(t.l0, va) {
+            Some(p) => p & !0xfff,
+            None => pagetable::linux_map_new_page(t.l0, va, pagetable::PAGE_USER_RW),
+        };
+        if let Some(f) = file {
+            let foff = file_off + (va - base);
+            if foff < f.data.len() {
+                let n = core::cmp::min(4096, f.data.len() - foff);
+                // SAFETY: pa 是新分配/已映射的用户页（内核恒等映射可写）。
+                unsafe {
+                    core::ptr::copy_nonoverlapping(f.data.as_ptr().add(foff), pa as *mut u8, n);
+                }
+            }
         }
         va += 4096;
     }

@@ -15,6 +15,7 @@
 
 mod console;
 mod elf;
+mod fs;
 mod gic;
 mod ipc;
 mod linux;
@@ -210,11 +211,25 @@ pub fn start_g10_phase() -> bool {
 
 /// G11：Alpine 官方 aarch64 busybox-static（static-PIE，未经修改）。
 static USER_BUSYBOX: &[u8] = include_bytes!("../../vendor/busybox.static");
+/// G11：动态链接版的 busybox（需要 ld-musl 解释器）。
+static USER_BUSYBOX_DYN: &[u8] = include_bytes!("../../vendor/busybox.dynamic");
+/// G11：Alpine 的 musl 动态链接器（ld-musl-aarch64.so.1，同时是 libc）。
+static LD_MUSL: &[u8] = include_bytes!("../../vendor/ld-musl-aarch64.so.1");
+
+/// G11：注册内嵌只读文件表（给动态链接器/程序用）。
+fn init_g11_fs() {
+    fs::init(&[
+        fs::FileEntry { path: "/lib/ld-musl-aarch64.so.1", data: LD_MUSL },
+        fs::FileEntry { path: "/lib/libc.musl-aarch64.so.1", data: LD_MUSL },
+        fs::FileEntry { path: "/etc/ld-musl-aarch64.path", data: b"/lib\n" },
+    ]);
+}
 
 /// G11 阶段：运行真正的 busybox（static-PIE）—— `busybox echo hello from busybox`。
 pub fn start_g11_phase() -> bool {
+    init_g11_fs();
     let _t = task::create_linux_task(
-        USER_BUSYBOX,
+        USER_BUSYBOX_DYN,
         "busybox",
         &[b"busybox", b"sh", b"-c", b"echo hello from shell"],
     );

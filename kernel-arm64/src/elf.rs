@@ -185,11 +185,46 @@ pub struct LinuxElfInfo {
     pub phdr: usize,
     pub phent: usize,
     pub phnum: usize,
+    /// G11：加载偏置（ET_DYN 用；AT_BASE 用）。
+    pub bias: usize,
 }
 
-/// 加载一个静态 Linux ELF（ET_EXEC 或 static-PIE 的 ET_DYN）到 Linux 任务的地址空间。
-/// ET_DYN（static-PIE，如 busybox.static）会选一个加载偏置 `PIE_BIAS`，程序自己重定位。
-pub fn load_linux(l0: usize, data: &[u8]) -> Result<LinuxElfInfo, ElfError> {
+/// 找 PT_INTERP（动态链接器的路径，比如 /lib/ld-musl-aarch64.so.1）。
+pub fn interp_path(data: &[u8]) -> Option<&[u8]> {
+    if data.len() < 64 || &data[0..4] != b"\x7fELF" {
+        return None;
+    }
+    let phoff = u64le(data, 32) as usize;
+    let phentsize = u16le(data, 54) as usize;
+    let phnum = u16le(data, 56) as usize;
+    if phentsize < 56 {
+        return None;
+    }
+    for i in 0..phnum {
+        let ph = phoff.checked_add(i * phentsize)?;
+        if ph + 56 > data.len() {
+            return None;
+        }
+        if u32le(data, ph) == 3 {
+            // PT_INTERP
+            let off = u64le(data, ph + 8) as usize;
+            let sz = u64le(data, ph + 32) as usize;
+            if off.checked_add(sz)? > data.len() || sz == 0 {
+                return None;
+            }
+            let mut end = off + sz;
+            while end > off && data[end - 1] == 0 {
+                end -= 1;
+            }
+            return Some(&data[off..end]);
+        }
+    }
+    None
+}
+
+/// 加载一个 Linux ELF（ET_EXEC / ET_DYN）到 Linux 任务的地址空间。
+/// `fixed_bias` 为 Some 时用指定偏置（动态链接器用它）；None 时 ET_DYN 用 0x2000_0000。
+pub fn load_linux_at(l0: usize, data: &[u8], fixed_bias: Option<usize>) -> Result<LinuxElfInfo, ElfError> {
     if data.len() < 64 {
         return Err(ElfError::TooSmall);
     }
@@ -208,7 +243,13 @@ pub fn load_linux(l0: usize, data: &[u8]) -> Result<LinuxElfInfo, ElfError> {
 
     let e_type = u16le(data, 16);
     // ET_DYN(3) → 加载偏置 0x2000_0000；ET_EXEC(2) → 0
-    let bias: usize = if e_type == 3 { 0x2000_0000 } else { 0 };
+    let bias: usize = if let Some(b) = fixed_bias {
+        b
+    } else if e_type == 3 {
+        0x2000_0000
+    } else {
+        0
+    };
     let entry = u64le(data, 24) as usize + bias;
     let phoff = u64le(data, 32) as usize;
     let phentsize = u16le(data, 54) as usize;
@@ -314,5 +355,11 @@ pub fn load_linux(l0: usize, data: &[u8]) -> Result<LinuxElfInfo, ElfError> {
         phdr: phdr_addr,
         phent: phentsize,
         phnum,
+        bias,
     })
+}
+
+/// 加载一个 Linux ELF（默认偏置）。
+pub fn load_linux(l0: usize, data: &[u8]) -> Result<LinuxElfInfo, ElfError> {
+    load_linux_at(l0, data, None)
 }

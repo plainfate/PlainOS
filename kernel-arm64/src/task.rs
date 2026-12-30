@@ -116,6 +116,9 @@ pub struct Task {
     pub linux_brk: usize,
     /// Linux 任务匿名 mmap 的下一个空闲地址。
     pub linux_mmap_next: usize,
+    /// G11：Linux 任务的 fd 表（最多 16 个 fd）。0xFF = 未使用；0/1/2 = 标准输入输出。
+    pub fd_file: [u8; 16],
+    pub fd_pos: [usize; 16],
 }
 
 impl Task {
@@ -144,6 +147,8 @@ impl Task {
         abi: ABI_NATIVE,
         linux_brk: 0,
         linux_mmap_next: 0,
+        fd_file: [0xFF; 16],
+        fd_pos: [0; 16],
     };
 }
 
@@ -382,6 +387,29 @@ pub fn create_linux_task(elf: &[u8], name: &'static str, argv: &[&[u8]]) -> usiz
         }
     };
 
+    // G11：动态链接 —— 有 PT_INTERP 就把解释器（ld-musl）也装进地址空间。
+    let interp = crate::elf::interp_path(elf).map(|p| {
+        let data = match crate::fs::lookup(p) {
+            Some(f) => f.data,
+            None => {
+                console::write_bytes(b"task: PT_INTERP not found in fs: ");
+                console::write_line(core::str::from_utf8(p).unwrap_or("?"));
+                console::exit_failure(1);
+            }
+        };
+        match crate::elf::load_linux_at(l0, data, Some(0x2800_0000)) {
+            Ok(i) => i,
+            Err(err) => {
+                console::write_bytes(b"task: interp ELF load failed: ");
+                console::write_line(err.as_str());
+                console::exit_failure(1);
+            }
+        }
+    });
+    // 最终入口：有解释器就跳到解释器入口（ld-musl 会去跑主程序）
+    let jump_entry = interp.map(|i| i.entry).unwrap_or(info.entry);
+    let at_base = interp.map(|i| i.bias).unwrap_or(0);
+
     // 用户栈：LINUX_STACK_TOP 下面 16 页，RW、不可执行
     for i in 0..16usize {
         let va = pagetable::LINUX_STACK_TOP - (i + 1) * PAGE_SIZE;
@@ -420,7 +448,7 @@ pub fn create_linux_task(elf: &[u8], name: &'static str, argv: &[&[u8]]) -> usiz
         (4, info.phent),     // AT_PHENT
         (5, info.phnum),     // AT_PHNUM
         (6, PAGE_SIZE),      // AT_PAGESZ
-        (7, 0),              // AT_BASE
+        (7, at_base),        // AT_BASE（解释器加载偏置）
         (8, 0),              // AT_FLAGS
         (9, info.entry),     // AT_ENTRY
         (11, 0),             // AT_UID
@@ -469,7 +497,7 @@ pub fn create_linux_task(elf: &[u8], name: &'static str, argv: &[&[u8]]) -> usiz
     unsafe {
         core::ptr::write_bytes(frame_ptr as *mut u8, 0, core::mem::size_of::<TrapFrame>());
         let f = &mut *frame_ptr;
-        f.elr = info.entry as u64;
+        f.elr = jump_entry as u64;
         f.spsr = 0;
         f.sp_el0 = sp as u64;
     }
