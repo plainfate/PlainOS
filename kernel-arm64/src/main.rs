@@ -17,6 +17,7 @@ mod console;
 mod elf;
 mod gic;
 mod ipc;
+mod linux;
 mod mm;
 mod notify;
 mod smp;
@@ -195,6 +196,17 @@ static USER_NETD: &[u8] =
     include_bytes!("../../target/aarch64-unknown-none/release/user-netd");
 static USER_NET_ALIVE: &[u8] =
     include_bytes!("../../target/aarch64-unknown-none/release/user-net-alive");
+
+/// G10：未经修改的静态 Linux 程序（aarch64 musl，strip 过）。
+static USER_LINUX_HELLO: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-linux-musl/release/linux-hello.stripped");
+
+/// G10 阶段：创建一个 Linux 任务，运行静态 Linux hello world。
+pub fn start_g10_phase() -> bool {
+    let _t = task::create_linux_task(USER_LINUX_HELLO, "linux-hello");
+    console::write_line("g10: linux-hello started");
+    true
+}
 
 /// G6 阶段一：异步通知（一个通知对象，两个任务共享）。
 pub fn start_g6_phase() -> bool {

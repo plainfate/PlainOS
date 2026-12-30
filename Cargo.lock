@@ -7,6 +7,10 @@ name = "libuser"
 version = "0.1.0"
 
 [[package]]
+name = "linux-hello"
+version = "0.1.0"
+
+[[package]]
 name = "plainkernel"
 version = "0.1.0"
 dependencies = [

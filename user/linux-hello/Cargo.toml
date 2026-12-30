@@ -1,0 +1,9 @@
+[package]
+name = "linux-hello"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "linux-hello"
+path = "src/main.rs"

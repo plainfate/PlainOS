@@ -148,9 +148,15 @@ pub fn load(l0: usize, data: &[u8]) -> Result<usize, ElfError> {
             if copy_to > copy_from {
                 let n = copy_to - copy_from;
                 let src = p_offset + (copy_from - p_vaddr);
-                // SAFETY: pa 是新分配的 4 KiB 页；n ≤ 4096 且源在 data 范围内。
+                // 段不是页对齐的（如入口 0x2243a0）：数据要拷到页内偏移 (copy_from - va) 处。
+                let dst_off = copy_from - va;
+                // SAFETY: pa 是新分配的 4 KiB 页；dst_off + n ≤ 4096 且源在 data 范围内。
                 unsafe {
-                    core::ptr::copy_nonoverlapping(data.as_ptr().add(src), pa as *mut u8, n);
+                    core::ptr::copy_nonoverlapping(
+                        data.as_ptr().add(src),
+                        (pa + dst_off) as *mut u8,
+                        n,
+                    );
                 }
             }
             pagetable::map_user_page(l0, va, pa, flags);
@@ -166,4 +172,143 @@ pub fn load(l0: usize, data: &[u8]) -> Result<usize, ElfError> {
         return Err(ElfError::BadEntry);
     }
     Ok(entry)
+}
+
+// ---------------------------------------------------------------------------
+// G10：Linux ELF 加载（ET_EXEC 静态程序，低地址 0x200000 起）
+// ---------------------------------------------------------------------------
+
+/// Linux ELF 加载结果：入口、程序头地址（AT_PHDR 用）、程序头大小/数量。
+#[derive(Clone, Copy)]
+pub struct LinuxElfInfo {
+    pub entry: usize,
+    pub phdr: usize,
+    pub phent: usize,
+    pub phnum: usize,
+}
+
+/// 加载一个静态 Linux ELF（ET_EXEC）到 Linux 任务的地址空间（低地址）。
+pub fn load_linux(l0: usize, data: &[u8]) -> Result<LinuxElfInfo, ElfError> {
+    if data.len() < 64 {
+        return Err(ElfError::TooSmall);
+    }
+    if &data[0..4] != b"\x7fELF" {
+        return Err(ElfError::BadMagic);
+    }
+    if data[4] != 2 {
+        return Err(ElfError::NotElf64);
+    }
+    if data[5] != 1 {
+        return Err(ElfError::NotLittleEndian);
+    }
+    if u16le(data, 18) != 183 {
+        return Err(ElfError::NotAArch64);
+    }
+
+    let entry = u64le(data, 24) as usize;
+    let phoff = u64le(data, 32) as usize;
+    let phentsize = u16le(data, 54) as usize;
+    let phnum = u16le(data, 56) as usize;
+
+    if phentsize < 56
+        || phnum == 0
+        || phoff
+            .checked_add(phentsize.saturating_mul(phnum))
+            .map_or(true, |e| e > data.len())
+    {
+        return Err(ElfError::BadProgramHeaders);
+    }
+
+    let mut loaded = 0usize;
+    let mut entry_ok = false;
+    let mut phdr_addr = 0usize;
+
+    for i in 0..phnum {
+        let ph = phoff + i * phentsize;
+        let p_type = u32le(data, ph);
+        if p_type != PT_LOAD {
+            continue;
+        }
+        let p_flags = u32le(data, ph + 4);
+        let p_offset = u64le(data, ph + 8) as usize;
+        let p_vaddr = u64le(data, ph + 16) as usize;
+        let p_filesz = u64le(data, ph + 32) as usize;
+        let p_memsz = u64le(data, ph + 40) as usize;
+
+        if p_memsz == 0 {
+            continue;
+        }
+        if (p_flags & PF_W != 0) && (p_flags & PF_X != 0) {
+            return Err(ElfError::WritableExecutable);
+        }
+        if p_filesz > p_memsz
+            || p_offset.checked_add(p_filesz).map_or(true, |e| e > data.len())
+            || p_vaddr.checked_add(p_memsz).is_none()
+        {
+            return Err(ElfError::BadProgramHeaders);
+        }
+
+        // 程序头本身在哪个段的映射范围内（AT_PHDR）
+        if phoff >= p_offset && phoff < p_offset + p_filesz {
+            phdr_addr = p_vaddr + (phoff - p_offset);
+        }
+
+        let seg_end = p_vaddr + p_memsz;
+        if (p_flags & PF_X != 0) && entry >= p_vaddr && entry < seg_end {
+            entry_ok = true;
+        }
+
+        let flags = if p_flags & PF_X != 0 {
+            pagetable::PAGE_USER_RX
+        } else if p_flags & PF_W != 0 {
+            pagetable::PAGE_USER_RW
+        } else {
+            pagetable::PAGE_USER_RO
+        };
+
+        let page_start = p_vaddr & !0xfff;
+        let page_end = (seg_end + 0xfff) & !0xfff;
+        let mut va = page_start;
+        while va < page_end {
+            if pagetable::linux_user_page_ok(l0, va) {
+                return Err(ElfError::Overlap);
+            }
+            let pa = pagetable::alloc_user_page();
+            let copy_from = core::cmp::max(va, p_vaddr);
+            let copy_to = core::cmp::min(va + 4096, p_vaddr + p_filesz);
+            if copy_to > copy_from {
+                let n = copy_to - copy_from;
+                let src = p_offset + (copy_from - p_vaddr);
+                // 段不是页对齐的（如入口 0x2243a0）：数据要拷到页内偏移 (copy_from - va) 处。
+                let dst_off = copy_from - va;
+                // SAFETY: pa 是新分配的 4 KiB 页；dst_off + n ≤ 4096 且源在 data 范围内。
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        data.as_ptr().add(src),
+                        (pa + dst_off) as *mut u8,
+                        n,
+                    );
+                }
+            }
+            pagetable::map_linux_page(l0, va, pa, flags);
+            va += 4096;
+        }
+        loaded += 1;
+    }
+
+    if loaded == 0 {
+        return Err(ElfError::NoLoadableSegments);
+    }
+    if !entry_ok {
+        return Err(ElfError::BadEntry);
+    }
+    if phdr_addr == 0 {
+        return Err(ElfError::BadProgramHeaders);
+    }
+    Ok(LinuxElfInfo {
+        entry,
+        phdr: phdr_addr,
+        phent: phentsize,
+        phnum,
+    })
 }

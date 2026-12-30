@@ -17,6 +17,10 @@ rustflags = [
   "-C", "relocation-model=static",
 ]
 
+# G10：Linux 兼容层的静态 Linux 程序（musl）——用 Rust 自带 rust-lld 链接
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+
 # Cargo crates 镜像：清华 TUNA sparse 源（与 apk 源一致）
 [source.crates-io]
 replace-with = "tuna"

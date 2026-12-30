@@ -296,7 +296,14 @@ pub extern "C" fn el0_sync_handler(frame: *mut TrapFrame) -> *mut TrapFrame {
     match ec {
         // SVC from AArch64：系统调用
         0x15 => {
-            if crate::syscall::handle(f) {
+            let cur = crate::task::current_slot();
+            let is_linux = crate::task::task_at(cur).abi == crate::task::ABI_LINUX;
+            let need_switch = if is_linux {
+                crate::linux::handle(f)
+            } else {
+                crate::syscall::handle(f)
+            };
+            if need_switch {
                 crate::task::schedule(frame)
             } else {
                 frame

@@ -71,6 +71,10 @@ pub const DEFAULT_PRIORITY: u32 = 1;
 /// 最大优先级。
 pub const MAX_PRIORITY: u32 = 7;
 
+/// G10：任务使用的 ABI（原生 plainkernel 系统调用 / Linux 系统调用）。
+pub const ABI_NATIVE: u8 = 0;
+pub const ABI_LINUX: u8 = 1;
+
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
 pub struct Task {
@@ -104,6 +108,14 @@ pub struct Task {
     pub ipc_deadline: u64,
     /// 被唤醒时要写回 TrapFrame 的 (x0, x1)。
     pub pending_result: Option<(u64, u64)>,
+
+    // ---- G10：Linux 兼容层 ----
+    /// 0 = 原生 ABI，1 = Linux ABI（svc 分发走 linux::handle）。
+    pub abi: u8,
+    /// Linux 任务 brk 当前值（0 = 未初始化）。
+    pub linux_brk: usize,
+    /// Linux 任务匿名 mmap 的下一个空闲地址。
+    pub linux_mmap_next: usize,
 }
 
 impl Task {
@@ -129,6 +141,9 @@ impl Task {
         ipc_reply_ready: false,
         ipc_deadline: 0,
         pending_result: None,
+        abi: ABI_NATIVE,
+        linux_brk: 0,
+        linux_mmap_next: 0,
     };
 }
 
@@ -326,6 +341,148 @@ pub fn create_user_task(elf: &[u8], name: &'static str) -> usize {
     console::write_u64(slot as u64);
     console::write_bytes(b", entry ");
     console::write_hex(entry as u64);
+    console::write_bytes(b")\n");
+
+    slot
+}
+
+// ---------------------------------------------------------------------------
+// G10：Linux 任务
+// ---------------------------------------------------------------------------
+
+/// 写一段字节到 Linux 任务的用户地址（逐字节翻译物理页，避免跨页假设）。
+fn linux_write(l0: usize, va: usize, data: &[u8]) {
+    for (i, &b) in data.iter().enumerate() {
+        let pa = pagetable::linux_user_phys(l0, va + i).expect("Linux 栈/字符串地址没有映射");
+        // SAFETY: pa 是映射在用户地址上的物理页（内核恒等映射可写）。
+        unsafe { *(pa as *mut u8) = b };
+    }
+}
+
+fn linux_write_u64(l0: usize, va: usize, v: u64) {
+    linux_write(l0, va, &v.to_le_bytes());
+}
+
+/// 新建一个 Linux 任务：低地址私有页表、加载静态 Linux ELF、映射用户栈、布置
+/// `argc/argv/envp/auxv` 初始栈，返回任务槽位号。
+pub fn create_linux_task(elf: &[u8], name: &'static str) -> usize {
+    let tasks = tasks_mut();
+    let slot = tasks
+        .iter()
+        .position(|t| t.state == TaskState::Unused || t.state == TaskState::Exited)
+        .expect("任务表已满");
+
+    let l0 = pagetable::new_linux_address_space();
+    let info = match crate::elf::load_linux(l0, elf) {
+        Ok(i) => i,
+        Err(err) => {
+            console::write_bytes(b"task: Linux ELF load failed: ");
+            console::write_line(err.as_str());
+            console::exit_failure(1);
+        }
+    };
+
+    // 用户栈：LINUX_STACK_TOP 下面 16 页，RW、不可执行
+    for i in 0..16usize {
+        let va = pagetable::LINUX_STACK_TOP - (i + 1) * PAGE_SIZE;
+        let pa = pagetable::alloc_user_page();
+        pagetable::map_linux_page(l0, va, pa, pagetable::PAGE_USER_RW);
+    }
+
+    // ---- 初始栈：argc / argv / envp / auxv ----
+    let mut sp = pagetable::LINUX_STACK_TOP;
+
+    // 字符串（从栈顶往下放）
+    let execfn = b"linux-hello\0";
+    sp -= execfn.len();
+    linux_write(l0, sp, execfn);
+    let execfn_ptr = sp;
+    let platform = b"aarch64\0";
+    sp -= platform.len();
+    linux_write(l0, sp, platform);
+    let platform_ptr = sp;
+    // 16 字节“随机”数（AT_RANDOM：musl 用它做 stack canary）
+    sp -= 16;
+    let random_ptr = sp;
+    let rnd: [u8; 16] = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+                         0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xf0, 0x0d];
+    linux_write(l0, random_ptr, &rnd);
+
+    // auxv（16 字节一对：type, value），最后一项 AT_NULL
+    let auxv: [(usize, usize); 19] = [
+        (3, info.phdr),      // AT_PHDR
+        (4, info.phent),     // AT_PHENT
+        (5, info.phnum),     // AT_PHNUM
+        (6, PAGE_SIZE),      // AT_PAGESZ
+        (7, 0),              // AT_BASE
+        (8, 0),              // AT_FLAGS
+        (9, info.entry),     // AT_ENTRY
+        (11, 0),             // AT_UID
+        (12, 0),             // AT_EUID
+        (13, 0),             // AT_GID
+        (14, 0),             // AT_EGID
+        (15, platform_ptr),  // AT_PLATFORM
+        (16, 0),             // AT_HWCAP
+        (17, 100),           // AT_CLKTCK
+        (23, 0),             // AT_SECURE
+        (25, random_ptr),    // AT_RANDOM
+        (26, 0),             // AT_HWCAP2
+        (31, execfn_ptr),    // AT_EXECFN
+        (0, 0),              // AT_NULL
+    ];
+    sp &= !15usize;
+    sp -= auxv.len() * 16;
+    for (i, (k, v)) in auxv.iter().enumerate() {
+        linux_write_u64(l0, sp + i * 16, *k as u64);
+        linux_write_u64(l0, sp + i * 16 + 8, *v as u64);
+    }
+    // envp：只有一个 NULL
+    sp -= 8;
+    linux_write_u64(l0, sp, 0);
+    // argv：argv[0] → "linux-hello"，然后 NULL
+    sp -= 8;
+    linux_write_u64(l0, sp, 0);
+    sp -= 8;
+    linux_write_u64(l0, sp, execfn_ptr as u64);
+    // argc = 1
+    sp -= 8;
+    linux_write_u64(l0, sp, 1);
+    sp &= !15usize;
+
+    // 内核栈来自静态数组
+    let kstack_base = unsafe { (*KSTACKS.0.get())[slot].0.as_ptr() as usize };
+    let kstack_top = kstack_base + KSTACK_SIZE;
+
+    let frame_ptr = (kstack_top - core::mem::size_of::<TrapFrame>()) as *mut TrapFrame;
+    // SAFETY: 该内核栈区属于这个新任务，还没被使用。
+    unsafe {
+        core::ptr::write_bytes(frame_ptr as *mut u8, 0, core::mem::size_of::<TrapFrame>());
+        let f = &mut *frame_ptr;
+        f.elr = info.entry as u64;
+        f.spsr = 0;
+        f.sp_el0 = sp as u64;
+    }
+
+    let mut t = Task::EMPTY;
+    t.state = TaskState::Ready;
+    t.kernel_sp = frame_ptr as usize;
+    t.kstack_top = kstack_top;
+    t.l0 = l0;
+    t.entry = info.entry;
+    t.name = name;
+    t.abi = ABI_LINUX;
+    t.linux_brk = 0x3000_0000;
+    t.linux_mmap_next = 0x3800_0000;
+    tasks[slot] = t;
+
+    console::write_bytes(b"task: created Linux task ");
+    console::write_bytes(name.as_bytes());
+    console::write_bytes(b" (slot ");
+    console::write_u64(slot as u64);
+    console::write_bytes(b", entry ");
+    console::write_hex(info.entry as u64);
+    console::write_bytes(b", sp ");
+    console::write_hex(sp as u64);
     console::write_bytes(b")\n");
 
     slot
@@ -549,6 +706,17 @@ fn finish() -> bool {
     if phase == 7 {
         console::write_line("g9 ok");
         PHASE.store(8, Ordering::Relaxed);
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        SWITCHES.store(0, Ordering::Relaxed);
+        if crate::start_g10_phase() {
+            return true;
+        }
+        console::write_line("g10 phase start FAILED");
+        console::exit_failure(1);
+    }
+    if phase == 8 {
+        console::write_line("g10 ok");
+        PHASE.store(9, Ordering::Relaxed);
     }
     console::exit_success();
 }

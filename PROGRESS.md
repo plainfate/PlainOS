@@ -5,7 +5,7 @@
 - 文档：`docs/DEVELOPMENT.md` v0.3（已按新方向重写）；决策记录：`docs/DECISIONS.md`
 - 上次更新日期：2026-12-27
 - 项目名：plainkernel
-- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G9（G9：网络服务 virtio-net 原始帧）已完成并通过验收**，下一步是 **G10：Linux 兼容层 · 起步**
+- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G10（G10：Linux 兼容层 · 起步）已完成并通过验收**，下一步是 **G11：Linux 兼容层 · 扩展与加速**
 - 旧路线（RISC-V）M0、M1 已完成，保留为历史（见下）；旧 M2–M8 排期作废
 - 交接文档：`docs/HANDOFF.md`
 - **新目标（2026-12-27 晚，用户确认）**：连续自动推进 G2–G12（去掉 x86_64 移植和图形界面，**做多核 SMP**），全部功能完成后做**第一个发行镜像 PlainOS v0.01**（arm64）。用户授权：每个里程碑做完直接汇报、**不用等确认**；验收用日志+命令，争取画面演示；遇到拿不准的可以再问（已问完两轮）。
@@ -167,6 +167,20 @@
 - [x] G9 独立只读审查（子智能体 `g9-reviewer`，模型 glm-5.3-flash）：**通过，0 条阻塞**。非阻塞建议（未修，留待以后）：wait_rx 快路径固定取 used 第 0 项（cur>0 时应取 cur-1）、快路径没 ACK ISR；`ring_tx_pa` 等 `.unwrap_or(0)` 失败会传 PA=0；ARP 回复未校验 SPA=10.0.2.2；`_gen_g9.py` 里的标记仍是 version 2（手工改过 run-g9.sh，重跑生成器会退化）；启动横幅还是 G4；run-g9.sh 的 RUNLOG grep 没含 g9/netd；DMA 缓冲无缓存维护（QEMU 可接受，真机要补）；“崩溃不影响内核”是用 netd 正常退出演示的；4 页设备窗口覆盖全部 32 个槽
 - **暂停（2026-12-29 凌晨）**：用户要求暂停，改天继续。当前停在 **G10 刚开始**：已创建 `tools/g10-install-target.sh`（安装 aarch64-unknown-linux-musl 目标），安装命令被中止，尚未确认是否装好；G10 尚未写任何代码。恢复后：先确认/重跑 `g10-install-target.sh`，再用该目标编静态 Linux hello world，然后设计 Linux ABI 分发
 
+### G10：Linux 兼容层 · 起步（通过，2026-12-30）
+
+- [x] 环境：安装 `aarch64-unknown-linux-musl` 目标（`tools/g10-install-target.sh`）；`.cargo/config.toml` 给该目标设 `linker = "rust-lld"`（宿主 cc 不认 aarch64 链接参数）；`tools/build-linux-hello.sh` 编 `user/linux-hello`（**未经修改的** Rust + musl 静态 Linux 程序），`tools/g10-strip.sh` 用 llvm-strip 压到 389 KB
+- [x] `kernel-arm64/src/mm/pagetable.rs`：`new_linux_address_space()`（私有 L0→L1→l2_dev 副本，复制内核设备块，L1[1] 共享内核 RAM 恒等映射）；`map_linux_page()`（低地址 0..1 GiB 的 4 KiB 页）；`linux_user_page_ok/linux_range_ok/linux_user_phys`（EL0 可访问的页才允许）；`LINUX_STACK_TOP = 0x3f00_0000`
+- [x] `kernel-arm64/src/elf.rs`：`load_linux()` 加载 ET_EXEC 静态 Linux ELF（低地址、非页对齐段按页内偏移拷贝、返回 entry/phdr/phent/phnum）；修了**非页对齐段拷错偏移**的 bug
+- [x] `kernel-arm64/src/task.rs`：`Task.abi`（ABI_NATIVE / ABI_LINUX）、`linux_brk`、`linux_mmap_next`；`create_linux_task()`：私有地址空间 + 16 页用户栈 + 初始栈（argc=1、argv、envp、auxv：AT_PHDR/PHENT/PHNUM/PAGESZ/ENTRY/PLATFORM/CLKTCK/RANDOM/EXECFN 等）
+- [x] `kernel-arm64/src/linux.rs`：Linux 系统调用分发（x8 号，x0 返回负数 errno）；实现 write/read/close/fcntl/ioctl/fstat/ppoll/exit/exit_group/set_tid_address/set_robust_list/futex/getpid/gettid/getuid.../信号桩/brk/munmap/mprotect/madvise/mmap(匿名)/clock_gettime/getrandom/uname/sched_getaffinity/prlimit64；未知调用打印一次并返回 -ENOSYS（`DEBUG_LINUX` 暂时打开，打印每个调用）
+- [x] `trap.rs`：EL0 SVC 按任务 abi 分流（Linux → `linux::handle`，原生 → `syscall::handle`）；`main.rs`：`start_g10_phase()`、`USER_LINUX_HELLO`；`task::finish` phase 8 → `g10 ok`
+- [x] `tools/run-g10.sh`：G1–G9 不回归 + 4 个 G10 标记（`g10: linux-hello started`、`task: created Linux task linux-hello`、`hello from linux`、`g10 ok`）+ 反向 + 退出码
+- [x] QEMU 验收：`sh /mnt/d/plain/tools/run-g10.sh` → **通过**，QEMU 退出码 0，日志 `logs/g10-qemu.log`、`logs/g10-run.log`
+- 踩坑记录：① Linux 程序在低地址（0x200000），不能放进原生任务的用户区（512 GiB 起）→ 给 Linux 任务建私有的 L1/l2_dev 副本；② `user_phys` 拒绝 L0[0] → Linux 专用 `linux_user_phys`；③ ELF 段不是页对齐的（入口 0x2243a0）→ 拷贝要加页内偏移 `copy_from - va`；④ Rust 启动用 `ppoll`（73）检查标准 fd，返回 -ENOSYS 会触发 `rtabort!` → 实现 ppoll
+- 实测日志：Linux 任务依次调用 set_tid_address(96)、ppoll(73)、rt_sigaction(134)、sigaltstack(132)、rt_sigprocmask(135)、brk(214)、mmap(222)、write(64)→ 打印 `hello from linux`、munmap(215)、exit_group(94)
+- 备注：这是“内核内 Linux ABI 分发”的最小实现（热路径进内核的第一步）；还没有动态链接、线程、信号语义、vDSO 共享页；`DEBUG_LINUX=true` 暂时保留便于 G11 调试
+
 ---
 
 ## 历史记录：旧 RISC-V 路线（M0、M1）
@@ -244,4 +258,5 @@
 - [x] G6：异步 IPC 与调度扩展（通过，日志 `logs/g6-qemu.log`）
 - [x] G7：多核 SMP（最小版：从核启动 + 独立定时器；每核调度/IPI/锁待做）
 - [x] G9：网络服务（通过，日志 `logs/g9-qemu.log`）
-- [ ] G10–G12：见 `docs/DEVELOPMENT.md` 第 15 章
+- [x] G10：Linux 兼容层 · 起步（通过，日志 `logs/g10-qemu.log`）
+- [ ] G11–G12：见 `docs/DEVELOPMENT.md` 第 15 章

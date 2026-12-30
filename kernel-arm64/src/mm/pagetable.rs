@@ -36,6 +36,8 @@ pub const USER_DEVICE_BASE: usize = USER_BASE + 0x2000_0000;
 pub const USER_VIRTIO_BASE: usize = USER_BASE + 0x3000_0000;
 /// G9：virtio-mmio 的物理基址（QEMU virt 的 32 个槽，每个 0x200）。
 pub const VIRTIO_MMIO_BASE: usize = 0x0a00_0000;
+/// G10：Linux 程序的用户栈顶（0x3f00_0000，在 L1[0] 的私有 l2_dev 表里）。
+pub const LINUX_STACK_TOP: usize = 0x3f00_0000;
 
 /// 用户可读写（EL0 可访问）。
 const AP_USER_RW: u64 = 1 << 6;
@@ -423,4 +425,98 @@ pub fn user_range_writable(l0: usize, ptr: usize, len: usize) -> bool {
 /// G9：把用户虚拟地址翻译成物理地址（取末级页描述符的 PA + 页内偏移）。
 pub fn user_phys(l0: usize, va: usize) -> Option<usize> {
     leaf_entry(l0, va).map(|e| ((e & 0x0000_FFFF_FFFF_F000) as usize) | (va & 0xfff))
+}
+
+// ---------------------------------------------------------------------------
+// G10：Linux 兼容层的低地址地址空间
+// ---------------------------------------------------------------------------
+
+/// 新建一个 Linux 任务的地址空间：L0[0] → 私有的 L1 → 私有的 l2_dev 副本
+/// （复制内核的设备块映射，其余项空着给 Linux 程序用低地址），L1[1] 共享内核的 RAM 恒等映射。
+pub fn new_linux_address_space() -> usize {
+    let l0 = alloc_zeroed_page();
+    let l1 = alloc_zeroed_page();
+    let l2_dev = alloc_zeroed_page();
+
+    // 内核 L1 的表项（L0[0] → L1）
+    let k_l0 = kernel_l0();
+    let k_l1 = (read_entry(k_l0, 0) & 0x0000_FFFF_FFFF_F000) as usize;
+    let k_l2_dev = (read_entry(k_l1, 0) & 0x0000_FFFF_FFFF_F000) as usize;
+
+    // 复制内核 l2_dev 的设备块（GIC/UART/virtio），其余项保持 0
+    for i in 0..512 {
+        write_entry(l2_dev, i, read_entry(k_l2_dev, i));
+    }
+    write_entry(l1, 0, (l2_dev as u64) | DESC_TABLE_OR_PAGE);
+    write_entry(l1, 1, read_entry(k_l1, 1));
+    write_entry(l0, 0, (l1 as u64) | DESC_TABLE_OR_PAGE);
+    l0
+}
+
+/// 把 Linux 用户页映射进低地址区（L0[0] → 私有 L1 → 私有 l2_dev 副本，4 KiB 页）。
+pub fn map_linux_page(l0: usize, va: usize, pa: usize, flags: u64) {
+    let i0 = (va >> 39) & 0x1ff;
+    let i1 = (va >> 30) & 0x1ff;
+    let i2 = (va >> 21) & 0x1ff;
+    let i3 = (va >> 12) & 0x1ff;
+    assert!(i0 == 0 && i1 == 0, "Linux 低地址映射只支持 0..1GiB");
+
+    let l1 = (read_entry(l0, 0) & 0x0000_FFFF_FFFF_F000) as usize;
+    let l2 = next_table(l1, 0);
+    let l3 = next_table(l2, i2);
+    write_entry(l3, i3, (pa as u64) | flags | DESC_TABLE_OR_PAGE);
+}
+
+/// 不看 L0 索引、直接走页表取末级描述符（Linux 任务低地址用）。
+fn leaf_entry_any(l0: usize, va: usize) -> Option<u64> {
+    let mut table = l0;
+    for shift in [39usize, 30, 21] {
+        let e = read_entry(table, (va >> shift) & 0x1ff);
+        if (e & 3) != DESC_TABLE_OR_PAGE {
+            return None;
+        }
+        table = (e & 0x0000_FFFF_FFFF_F000) as usize;
+    }
+    let e = read_entry(table, (va >> 12) & 0x1ff);
+    if (e & 3) == DESC_TABLE_OR_PAGE && (e & 1) != 0 {
+        Some(e)
+    } else {
+        None
+    }
+}
+
+/// Linux 用户页是否可被 EL0 访问（AP[1] = 1）。
+pub fn linux_user_page_ok(l0: usize, va: usize) -> bool {
+    leaf_entry_any(l0, va).is_some_and(|e| ((e >> 6) & 1) == 1)
+}
+
+/// G10：Linux 任务（低地址）的用户虚拟地址 → 物理地址。
+pub fn linux_user_phys(l0: usize, va: usize) -> Option<usize> {
+    leaf_entry_any(l0, va).map(|e| ((e & 0x0000_FFFF_FFFF_F000) as usize) | (va & 0xfff))
+}
+
+/// Linux 用户地址范围是否全部已映射且 EL0 可访问。
+pub fn linux_range_ok(l0: usize, ptr: usize, len: usize) -> bool {
+    if len == 0 {
+        return true;
+    }
+    let end = match ptr.checked_add(len) {
+        Some(e) => e,
+        None => return false,
+    };
+    let mut va = ptr & !0xfff;
+    while va < end {
+        if !linux_user_page_ok(l0, va) {
+            return false;
+        }
+        va += PAGE_SIZE;
+    }
+    true
+}
+
+/// 给 Linux 任务建一个页表里的页（用于 brk/mmap）：返回映射用的物理页地址。
+pub fn linux_map_new_page(l0: usize, va: usize, flags: u64) -> usize {
+    let pa = alloc_user_page();
+    map_linux_page(l0, va, pa, flags);
+    pa
 }
