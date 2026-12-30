@@ -187,7 +187,8 @@ pub struct LinuxElfInfo {
     pub phnum: usize,
 }
 
-/// 加载一个静态 Linux ELF（ET_EXEC）到 Linux 任务的地址空间（低地址）。
+/// 加载一个静态 Linux ELF（ET_EXEC 或 static-PIE 的 ET_DYN）到 Linux 任务的地址空间。
+/// ET_DYN（static-PIE，如 busybox.static）会选一个加载偏置 `PIE_BIAS`，程序自己重定位。
 pub fn load_linux(l0: usize, data: &[u8]) -> Result<LinuxElfInfo, ElfError> {
     if data.len() < 64 {
         return Err(ElfError::TooSmall);
@@ -205,7 +206,10 @@ pub fn load_linux(l0: usize, data: &[u8]) -> Result<LinuxElfInfo, ElfError> {
         return Err(ElfError::NotAArch64);
     }
 
-    let entry = u64le(data, 24) as usize;
+    let e_type = u16le(data, 16);
+    // ET_DYN(3) → 加载偏置 0x2000_0000；ET_EXEC(2) → 0
+    let bias: usize = if e_type == 3 { 0x2000_0000 } else { 0 };
+    let entry = u64le(data, 24) as usize + bias;
     let phoff = u64le(data, 32) as usize;
     let phentsize = u16le(data, 54) as usize;
     let phnum = u16le(data, 56) as usize;
@@ -231,7 +235,7 @@ pub fn load_linux(l0: usize, data: &[u8]) -> Result<LinuxElfInfo, ElfError> {
         }
         let p_flags = u32le(data, ph + 4);
         let p_offset = u64le(data, ph + 8) as usize;
-        let p_vaddr = u64le(data, ph + 16) as usize;
+        let p_vaddr = u64le(data, ph + 16) as usize + bias;
         let p_filesz = u64le(data, ph + 32) as usize;
         let p_memsz = u64le(data, ph + 40) as usize;
 

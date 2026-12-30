@@ -128,3 +128,12 @@
 - 日期：2026-12-27（晚）
 - 决定：每个子智能体使用**不同的模型**；work-g 下可用模型：hy4.1-flash、glm-5.3-flash、kimi-k3.2-flash、minimax-m3.1-flash；**不用 deepseek 的模型**。
 - 影响范围：子智能体调用。
+
+## D-012 G10 的 Linux 兼容实现：先做“内核内 Linux ABI 分发”
+
+- 日期：2026-12-30
+- 问题：G10 要跑起未经修改的静态 Linux hello world。设计文档 v0.3 第 27 章写的是“用户态同址翻译库 + 兼容服务”，但那需要重编译/换库；对“未经修改的 Linux ELF”最直接的是内核按任务 abi 标记分发 Linux 系统调用。
+- 决定：**G10 先实现“内核内 Linux ABI 分发”的最小集**（kernel-arm64/src/linux.rs，按任务 abi 标记在 EL0 SVC 处分流；x8 号、x0 返回负数 errno）。这是设计文档允许的“热路径进内核”（第 2.1、27 章）的起点，但范围暂时比“少量热路径白名单”更大（为了让静态 musl 程序跑起来）。
+- 偏离与待办：用户态翻译库/兼容服务（原 G10 计划）**还没做**，推到 G11；热路径白名单与共享页（vDSO 式）也还没做；DEBUG_LINUX 暂时开着（打印每个 Linux 系统调用）。
+- 验证：tools/run-g10.sh 通过，logs/g10-qemu.log 出现 hello from linux。
+- 影响范围：G10/G11 路线；DEVELOPMENT 26.3 的 Linux 相关状态行已按此更新。

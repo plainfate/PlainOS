@@ -1,5 +1,5 @@
 --- 启动 QEMU（G10，arm64，-smp 2 + virtio-net）---
-内核产物 sha256: dba0808136ade46d6be7be3a336d61c998d20400cc94460106be23073dd6bce1
+内核产物 sha256: 7c25adb51f3831223b824f730ab4de3d775af7dd56c59c6bbd85b55992ead003
 QEMU 退出码: 0
 --- 检查 G1/G2 旧标记（不回归） ---
   [OK] hello world
@@ -145,11 +145,11 @@ user A: hello
 user B: hello
 user A: hello
 user A: hello
-user B: hello
-user B: hello
 user A: exit
+user B: hello
+user B: hello
 user B: exit
-context switches: 9
+context switches: 7
 all user tasks exited
 g2 ok
 task: created ipc-A (slot 0, entry 0x8000000000)
@@ -187,4 +187,5 @@ task: created prio (slot 2, entry 0x8000000000)
 task: created netd (slot 0, entry 0x8000000000)
 task: created net-alive (slot 0, entry 0x8000000000)
 task: created Linux task linux-hello (slot 0, entry 0x2243a0, sp 0x3efffe80)
+task: created Linux task busybox (slot 0, entry 0x20004524, sp 0x3efffe60)
 G10 验收：通过

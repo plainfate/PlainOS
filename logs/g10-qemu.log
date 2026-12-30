@@ -3,8 +3,8 @@ plainkernel: arm64 G4 (serial service, irq forwarding)
 boot exception level: 1
 frame allocator: initialized
   total pages: 32768
-  reserved pages (kernel): 1038
-  free pages: 31730
+  reserved pages (kernel): 1311
+  free pages: 31457
 frame allocator: selftest ok
 trap vector: installed
   sctlr_el1.M = 1
@@ -26,11 +26,11 @@ user A: hello
 user B: hello
 user A: hello
 user A: hello
-user B: hello
-user B: hello
 user A: exit
+user B: hello
+user B: hello
 user B: exit
-context switches: 9
+context switches: 7
 all user tasks exited
 g2 ok
 task: created ipc-A (slot 0, entry 0x8000000000)
@@ -151,3 +151,16 @@ hello from linux
 linux: syscall 215 a0=0x38000000 a1=0x1000 a2=0x0
 linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
 g10 ok
+task: created Linux task busybox (slot 0, entry 0x20004524, sp 0x3efffe60)
+g11: busybox started
+linux: syscall 96 a0=0x20122118 a1=0x1 a2=0x81fff81f807fffff
+linux: syscall 174 a0=0x3effffe0 a1=0x2f a2=0x3effffdf
+linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
+linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
+linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 64 a0=0x1 a1=0x38000040 a2=0x13
+hello from busybox
+linux: syscall 215 a0=0x38000000 a1=0x1000 a2=0x20121eac
+linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
+g11 ok

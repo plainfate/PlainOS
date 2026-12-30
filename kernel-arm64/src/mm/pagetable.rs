@@ -463,6 +463,12 @@ pub fn map_linux_page(l0: usize, va: usize, pa: usize, flags: u64) {
 
     let l1 = (read_entry(l0, 0) & 0x0000_FFFF_FFFF_F000) as usize;
     let l2 = next_table(l1, 0);
+    // 安全：l2 里如果已经是块描述符（内核设备块，如 GIC/UART/virtio），不能覆盖它。
+    let existing = read_entry(l2, i2);
+    assert!(
+        (existing & 3) == 0 || (existing & 3) == DESC_TABLE_OR_PAGE,
+        "Linux 映射不能覆盖内核设备块"
+    );
     let l3 = next_table(l2, i2);
     write_entry(l3, i3, (pa as u64) | flags | DESC_TABLE_OR_PAGE);
 }
@@ -507,6 +513,30 @@ pub fn linux_range_ok(l0: usize, ptr: usize, len: usize) -> bool {
     let mut va = ptr & !0xfff;
     while va < end {
         if !linux_user_page_ok(l0, va) {
+            return false;
+        }
+        va += PAGE_SIZE;
+    }
+    true
+}
+
+/// Linux 用户页是否可写（AP[2:1] = 01 → EL0/EL1 可写）。
+pub fn linux_user_page_writable(l0: usize, va: usize) -> bool {
+    leaf_entry_any(l0, va).is_some_and(|e| ((e >> 6) & 3) == 1)
+}
+
+/// Linux 用户地址范围是否全部已映射且可写。
+pub fn linux_range_writable(l0: usize, ptr: usize, len: usize) -> bool {
+    if len == 0 {
+        return true;
+    }
+    let end = match ptr.checked_add(len) {
+        Some(e) => e,
+        None => return false,
+    };
+    let mut va = ptr & !0xfff;
+    while va < end {
+        if !linux_user_page_writable(l0, va) {
             return false;
         }
         va += PAGE_SIZE;

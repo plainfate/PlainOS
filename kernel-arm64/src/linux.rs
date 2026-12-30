@@ -21,6 +21,7 @@ const EBADF: i64 = -9;
 const ENOTTY: i64 = -25;
 const ENOENT: i64 = -2;
 const EPERM: i64 = -1;
+const EFAULT: i64 = -14;
 
 /// 已报告过“未实现”的调用号位图（最多 1024 个）。
 static REPORTED: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
@@ -47,12 +48,35 @@ fn check_buf(l0: usize, ptr: usize, len: usize) -> bool {
     pagetable::linux_range_ok(l0, ptr, len)
 }
 
-/// 把用户缓冲读成切片（调用前 check_buf 通过）。
-fn user_bytes<'a>(l0: usize, ptr: usize, len: usize) -> &'a [u8] {
-    let pa = pagetable::linux_user_phys(l0, ptr).expect("Linux 用户指针未映射");
-    // SAFETY: 调用者已确认 [ptr, ptr+len) 每页都映射且 EL0 可访问；内核恒等映射可直接读。
-    // 注意：只适用于同一页内的数据（我们用到的字符串都很短）。
-    unsafe { core::slice::from_raw_parts(pa as *const u8, len) }
+/// 写目标必须可写（G10 审查：只查 EL0 可读会绕过用户页只读保护）。
+fn check_buf_writable(l0: usize, ptr: usize, len: usize) -> bool {
+    pagetable::linux_range_writable(l0, ptr, len)
+}
+
+/// 从 Linux 用户内存逐页拷贝到内核缓冲（跨页时物理页不一定连续，不能直接切片）。
+/// 返回 false 表示某页没有映射（调用方返回 -EFAULT，而不是 panic）。
+fn copy_from_user(l0: usize, ptr: usize, dst: &mut [u8]) -> bool {
+    let mut off = 0usize;
+    while off < dst.len() {
+        let va = ptr + off;
+        let pa = match pagetable::linux_user_phys(l0, va) {
+            Some(p) => p,
+            None => return false,
+        };
+        let n = core::cmp::min(dst.len() - off, 4096 - (va & 0xfff));
+        // SAFETY: pa 是已映射的用户页（调用前已 check_buf 确认 EL0 可访问）。
+        unsafe {
+            core::ptr::copy_nonoverlapping(pa as *const u8, dst.as_mut_ptr().add(off), n);
+        }
+        off += n;
+    }
+    true
+}
+
+/// 空闲物理页够不够再映射 `pages` 个用户页（还要留出页表页）。
+fn ensure_free(pages: usize) -> bool {
+    let need = pages + pages / 512 + 8;
+    crate::mm::free_pages() >= need
 }
 
 fn write_user(l0: usize, ptr: usize, data: &[u8]) {
@@ -94,12 +118,26 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             let len = frame.regs[2] as usize;
             if fd != 1 && fd != 2 {
                 EBADF
+            } else if len == 0 {
+                // Linux 允许 len=0 时 buf 是任意值（不检查指针）
+                0
             } else if len > 4096 || !check_buf(l0, buf, len) {
-                EINVAL
+                EFAULT
             } else {
-                let bytes = user_bytes(l0, buf, len);
-                console::write_bytes(bytes);
-                len as i64
+                // 逐段拷贝（每次最多 512 字节，省内核栈），跨页时物理页不连续也没问题
+                let mut off = 0usize;
+                let mut ok = true;
+                while off < len {
+                    let n = core::cmp::min(len - off, 512);
+                    let mut tmp = [0u8; 512];
+                    if !copy_from_user(l0, buf + off, &mut tmp[..n]) {
+                        ok = false;
+                        break;
+                    }
+                    console::write_bytes(&tmp[..n]);
+                    off += n;
+                }
+                if ok { len as i64 } else { EFAULT }
             }
         }
         63 => {
@@ -120,7 +158,7 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             // （Rust 启动时用它检查标准 fd 是否有效；revents 保持 0 = 没有 POLLNVAL）
             let fds = frame.regs[0] as usize;
             let nfds = frame.regs[1] as usize;
-            if nfds > 0 && nfds < 64 && check_buf(l0, fds, nfds * 8) {
+            if nfds > 0 && nfds < 64 && check_buf_writable(l0, fds, nfds * 8) {
                 for i in 0..nfds {
                     // revents 是 pollfd 的第 6、7 字节
                     write_user(l0, fds + i * 8 + 6, &[0u8, 0u8]);
@@ -131,11 +169,11 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
         80 => {
             // fstat(fd, statbuf)：写全 0（128 字节的 aarch64 struct stat），返回 0
             let buf = frame.regs[1] as usize;
-            if check_buf(l0, buf, 128) {
+            if check_buf_writable(l0, buf, 128) {
                 write_user(l0, buf, &[0u8; 128]);
                 0
             } else {
-                EINVAL
+                EFAULT
             }
         }
         79 => ENOENT, // newfstatat
@@ -191,8 +229,8 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
         113 => {
             // clock_gettime(clockid, timespec)
             let ts = frame.regs[1] as usize;
-            if !check_buf(l0, ts, 16) {
-                EINVAL
+            if !check_buf_writable(l0, ts, 16) {
+                EFAULT
             } else {
                 let nsec = crate::timer::ticks() * 10_000_000;
                 write_u64_user(l0, ts, nsec / 1_000_000_000);
@@ -204,8 +242,8 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             // getrandom(buf, len, flags)
             let buf = frame.regs[0] as usize;
             let len = frame.regs[1] as usize;
-            if len > 256 || !check_buf(l0, buf, len) {
-                EINVAL
+            if len > 256 || !check_buf_writable(l0, buf, len) {
+                EFAULT
             } else {
                 let mut data = [0u8; 256];
                 let mut x = 0x1234_5678_9abc_def0u64 ^ (crate::timer::ticks() << 17);
@@ -220,8 +258,8 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
         160 => {
             // uname(buf)：6 个 65 字节字段
             let buf = frame.regs[0] as usize;
-            if !check_buf(l0, buf, 390) {
-                EINVAL
+            if !check_buf_writable(l0, buf, 390) {
+                EFAULT
             } else {
                 let mut u = [0u8; 390];
                 let fields: [&[u8]; 6] = [b"Linux", b"plainkernel", b"6.0.0", b"#1 plainkernel", b"aarch64", b""];
@@ -237,7 +275,7 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             // sched_getaffinity(pid, cpusetsize, mask)
             let size = frame.regs[1] as usize;
             let mask = frame.regs[2] as usize;
-            if size < 8 || !check_buf(l0, mask, 8) {
+            if size < 8 || !check_buf_writable(l0, mask, 8) {
                 EINVAL
             } else {
                 write_u64_user(l0, mask, 1);
@@ -247,13 +285,15 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
         261 => {
             // prlimit64(pid, resource, new_limit, old_limit)
             let old = frame.regs[3] as usize;
-            if old != 0 {
-                if check_buf(l0, old, 16) {
+            if old != 0 && !check_buf_writable(l0, old, 16) {
+                EFAULT
+            } else {
+                if old != 0 {
                     write_u64_user(l0, old, u64::MAX);
                     write_u64_user(l0, old + 8, u64::MAX);
                 }
+                0
             }
-            0
         }
         293 => ENOSYS, // rseq（musl 容忍 ENOSYS）
         _ => {
@@ -278,7 +318,13 @@ fn sys_brk(frame: &mut TrapFrame, cur: usize) -> i64 {
     if addr >= 0x3800_0000 {
         return old as i64;
     }
-    let mut va = (old + 4095) & !4095usize;
+    let start = (old + 4095) & !4095usize;
+    let pages = (addr.saturating_sub(start) + 4095) / 4096;
+    if !ensure_free(pages) {
+        // 内存不够：brk 失败，返回旧值（Linux 语义），不 panic
+        return old as i64;
+    }
+    let mut va = start;
     while va < addr {
         pagetable::linux_map_new_page(t.l0, va, pagetable::PAGE_USER_RW);
         va += 4096;
@@ -297,20 +343,33 @@ fn sys_mmap(frame: &mut TrapFrame, cur: usize) -> i64 {
     if len == 0 || len > 64 * 1024 * 1024 {
         return EINVAL;
     }
-    let len_aligned = (len + 4095) & !4095usize;
-    let t = task::task_at(cur);
-    let base = if addr != 0 {
-        addr & !4095usize
-    } else {
-        let b = t.linux_mmap_next;
-        t.linux_mmap_next = b + len_aligned;
-        b
+    let len_aligned = match len.checked_add(4095) {
+        Some(v) => v & !4095usize,
+        None => return ENOMEM,
     };
-    if base < 0x0800_0000 || base + len_aligned > 0x3f00_0000 {
+    let t = task::task_at(cur);
+    let (base, explicit) = if addr != 0 {
+        (addr & !4095usize, true)
+    } else {
+        (t.linux_mmap_next, false)
+    };
+    let end = match base.checked_add(len_aligned) {
+        Some(e) => e,
+        None => return ENOMEM,
+    };
+    if base < 0x0800_0000 || end > 0x3f00_0000 {
         return ENOMEM;
     }
+    let pages = len_aligned / 4096;
+    if !ensure_free(pages) {
+        return ENOMEM;
+    }
+    if !explicit {
+        // 只在请求确实可行之后才推进游标
+        t.linux_mmap_next = end;
+    }
     let mut va = base;
-    while va < base + len_aligned {
+    while va < end {
         if !pagetable::linux_user_page_ok(t.l0, va) {
             pagetable::linux_map_new_page(t.l0, va, pagetable::PAGE_USER_RW);
         }

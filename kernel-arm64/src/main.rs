@@ -203,8 +203,22 @@ static USER_LINUX_HELLO: &[u8] =
 
 /// G10 阶段：创建一个 Linux 任务，运行静态 Linux hello world。
 pub fn start_g10_phase() -> bool {
-    let _t = task::create_linux_task(USER_LINUX_HELLO, "linux-hello");
+    let _t = task::create_linux_task(USER_LINUX_HELLO, "linux-hello", &[b"linux-hello"]);
     console::write_line("g10: linux-hello started");
+    true
+}
+
+/// G11：Alpine 官方 aarch64 busybox-static（static-PIE，未经修改）。
+static USER_BUSYBOX: &[u8] = include_bytes!("../../vendor/busybox.static");
+
+/// G11 阶段：运行真正的 busybox（static-PIE）—— `busybox echo hello from busybox`。
+pub fn start_g11_phase() -> bool {
+    let _t = task::create_linux_task(
+        USER_BUSYBOX,
+        "busybox",
+        &[b"busybox", b"sh", b"-c", b"echo hello from shell"],
+    );
+    console::write_line("g11: busybox started");
     true
 }
 

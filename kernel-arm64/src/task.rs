@@ -365,7 +365,7 @@ fn linux_write_u64(l0: usize, va: usize, v: u64) {
 
 /// 新建一个 Linux 任务：低地址私有页表、加载静态 Linux ELF、映射用户栈、布置
 /// `argc/argv/envp/auxv` 初始栈，返回任务槽位号。
-pub fn create_linux_task(elf: &[u8], name: &'static str) -> usize {
+pub fn create_linux_task(elf: &[u8], name: &'static str, argv: &[&[u8]]) -> usize {
     let tasks = tasks_mut();
     let slot = tasks
         .iter()
@@ -392,11 +392,17 @@ pub fn create_linux_task(elf: &[u8], name: &'static str) -> usize {
     // ---- 初始栈：argc / argv / envp / auxv ----
     let mut sp = pagetable::LINUX_STACK_TOP;
 
-    // 字符串（从栈顶往下放）
-    let execfn = b"linux-hello\0";
-    sp -= execfn.len();
-    linux_write(l0, sp, execfn);
-    let execfn_ptr = sp;
+    // 字符串（从栈顶往下放）：argv 的每个参数
+    let mut argv_ptrs = [0usize; 8];
+    let argc = core::cmp::min(argv.len(), argv_ptrs.len());
+    for i in (0..argc).rev() {
+        let arg = argv[i];
+        sp -= arg.len() + 1;
+        linux_write(l0, sp, arg);
+        linux_write(l0, sp + arg.len(), &[0u8]);
+        argv_ptrs[i] = sp;
+    }
+    let execfn_ptr = argv_ptrs[0];
     let platform = b"aarch64\0";
     sp -= platform.len();
     linux_write(l0, sp, platform);
@@ -431,6 +437,10 @@ pub fn create_linux_task(elf: &[u8], name: &'static str) -> usize {
         (0, 0),              // AT_NULL
     ];
     sp &= !15usize;
+    // 保证最终 sp（指向 argc）16 字节对齐：argc 为偶数时在 auxv 上面多留 8 字节
+    if argc % 2 == 0 {
+        sp -= 8;
+    }
     sp -= auxv.len() * 16;
     for (i, (k, v)) in auxv.iter().enumerate() {
         linux_write_u64(l0, sp + i * 16, *k as u64);
@@ -439,15 +449,16 @@ pub fn create_linux_task(elf: &[u8], name: &'static str) -> usize {
     // envp：只有一个 NULL
     sp -= 8;
     linux_write_u64(l0, sp, 0);
-    // argv：argv[0] → "linux-hello"，然后 NULL
+    // argv：指针数组 + NULL
     sp -= 8;
     linux_write_u64(l0, sp, 0);
+    for i in (0..argc).rev() {
+        sp -= 8;
+        linux_write_u64(l0, sp, argv_ptrs[i] as u64);
+    }
+    // argc
     sp -= 8;
-    linux_write_u64(l0, sp, execfn_ptr as u64);
-    // argc = 1
-    sp -= 8;
-    linux_write_u64(l0, sp, 1);
-    sp &= !15usize;
+    linux_write_u64(l0, sp, argc as u64);
 
     // 内核栈来自静态数组
     let kstack_base = unsafe { (*KSTACKS.0.get())[slot].0.as_ptr() as usize };
@@ -717,6 +728,17 @@ fn finish() -> bool {
     if phase == 8 {
         console::write_line("g10 ok");
         PHASE.store(9, Ordering::Relaxed);
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        SWITCHES.store(0, Ordering::Relaxed);
+        if crate::start_g11_phase() {
+            return true;
+        }
+        console::write_line("g11 phase start FAILED");
+        console::exit_failure(1);
+    }
+    if phase == 9 {
+        console::write_line("g11 ok");
+        PHASE.store(10, Ordering::Relaxed);
     }
     console::exit_success();
 }
