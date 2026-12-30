@@ -293,5 +293,14 @@
 - [x] G7：多核 SMP（最小版：从核启动 + 独立定时器；每核调度/IPI/锁待做）
 - [x] G9：网络服务（通过，日志 `logs/g9-qemu.log`）
 - [x] G10：Linux 兼容层 · 起步（通过，日志 `logs/g10-qemu.log`）
-- [ ] G11：Linux 兼容层 · 扩展与加速（部分完成：busybox static-PIE echo + sh -c 内建 echo 跑通）
-- [ ] G12：持久化文件系统（virtio-blk）与发行镜像（见 `docs/DEVELOPMENT.md` 第 15 章）
+- [ ] G11：Linux 兼容层 · 扩展与加速（部分完成：busybox 动态链接、getdents64、fork/exec/wait4、管道都跑通；线程/信号/apk 未做）
+- [x] G12：持久化文件系统（用户态 virtio-blk + PLAINFS1，两次启动验证，日志 `logs/g12-qemu-1.log` / `logs/g12-qemu-2.log`）
+- [ ] 发行镜像 PlainOS v0.01（进行中，刚起步，见下）
+
+### 发行镜像 PlainOS v0.01（进行中，暂停于 2026-12-31）
+
+- [x] 探测：Alpine aarch64 仓库有 `grub`、`grub-efi`、`dosfstools`、`mtools`、`parted`；QEMU 自带 aarch64 UEFI 固件 `/usr/share/qemu/edk2-aarch64-code.fd`
+- [x] 下载 `grub-efi`（arm64-efi 模块，`/tmp/alpine-aarch64/grubefi/usr/lib/grub/arm64-efi/`，500 个文件，有 linux/normal/fat/part_gpt/search/echo/configfile/boot.mod）；宿主机装了 `grub` 包 → `/usr/bin/grub-mkimage` 2.14
+- [x] 查 GRUB 源码（Debian sources）：arm64 的 `linux` 命令要求内核是 **PE/COFF 的 EFI stub 镜像**（`code0 & 0xffff == 'MZ'`），普通 ELF 不支持；grub arm64-efi 有 `elf.mod` 但没有直接加载 ELF 的命令
+- [ ] 决定的方向：写一个很小的 **UEFI 加载器**（Rust `aarch64-unknown-uefi` 目标，或自写 PE/COFF EFI 应用）→ 放 ESP → UEFI 固件加载它 → 它加载 ELF 内核；**`rustup target add aarch64-unknown-uefi` 卡住（超时），用户叫停**，target 是否装好未确认
+- [ ] 还没做：UEFI 加载器、ESP/GRUB 配置、磁盘镜像（raw/qcow2）、ISO、tar、原生包管理、自写 shell、`run-image.sh` 验证、截屏演示
