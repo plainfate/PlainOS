@@ -5,7 +5,7 @@
 - 文档：`docs/DEVELOPMENT.md` v0.3（已按新方向重写）；决策记录：`docs/DECISIONS.md`
 - 上次更新日期：2026-12-27
 - 项目名：plainkernel
-- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G10 已完成并通过验收**；**G11 进行中（部分完成）**：busybox static-PIE 的 echo 与 `sh -c` 内建 echo 已跑通，动态链接/apk 尚未做
+- 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G10 已完成并通过验收**；**G11 进行中（部分完成）**：busybox static-PIE 与动态版 busybox（经 ld-musl 解释器）的 `sh -c` 都已跑通；getdents64/clone/execve、apk 尚未做
 - 旧路线（RISC-V）M0、M1 已完成，保留为历史（见下）；旧 M2–M8 排期作废
 - 交接文档：`docs/HANDOFF.md`
 - **新目标（2026-12-27 晚，用户确认）**：连续自动推进 G2–G12（去掉 x86_64 移植和图形界面，**做多核 SMP**），全部功能完成后做**第一个发行镜像 PlainOS v0.01**（arm64）。用户授权：每个里程碑做完直接汇报、**不用等确认**；验收用日志+命令，争取画面演示；遇到拿不准的可以再问（已问完两轮）。
@@ -190,8 +190,12 @@
 - [x] 下载 Alpine 官方 aarch64 `busybox-static`（v1.37.0-r35，1.1 MB，static-PIE）放 `vendor/busybox.static`（`tools/g11-fetch-busybox.sh`，清华 TUNA 镜像）
 - [x] **busybox echo 跑通**：`busybox echo hello from busybox` → `hello from busybox`
 - [x] **busybox shell 跑通**：`busybox sh -c "echo hello from shell"` → `hello from shell`（调用 96/174/214/222/172/135/134/173/160/17/64/94 等 Linux 系统调用）
-- [x] `tools/run-g11.sh`：G1–G10 不回归 + G11 标记（`g11: busybox started`、`task: created Linux task busybox`、`hello from shell`、`g11 ok`）+ 反向 + 退出码；QEMU 退出码 0，日志 `logs/g11-qemu.log`、`logs/g11-run.log`
-- [ ] 还没做：动态链接（ld-musl-aarch64.so.1 / PT_INTERP 加载器）、openat/read/getdents64/clone/execve 等系统调用、文件系统对接、线程/信号语义、热路径白名单、共享页（vDSO 式）、apk 真联网装软件
+- [x] **动态链接跑通**（2026-12-30）：`vendor/ld-musl-aarch64.so.1`（Alpine musl 1.2.6 的 ld-musl，同时是 libc）+ `vendor/busybox.dynamic`（Alpine 动态版 busybox）；`elf::interp_path` + `load_linux_at(l0, data, Some(0x2800_0000))` 加载 PT_INTERP 解释器；`create_linux_task` 把 ELR 设为解释器入口、AT_BASE=0x2800_0000、AT_ENTRY=主程序入口
+- [x] `kernel-arm64/src/fs.rs`：内核内嵌只读文件表（`/lib/ld-musl-aarch64.so.1`、`/lib/libc.musl-aarch64.so.1`、`/etc/ld-musl-aarch64.path`）；`task.rs` 加每任务 fd 表（`fd_file`/`fd_pos`，fd 0/1/2 标准流，3..16 文件）
+- [x] `linux.rs` 新增文件类系统调用：openat(56)、read(63)、pread64(67)、lseek(62)、close(57)、fstat(80)、newfstatat(79)、readlinkat(78)、fcntl 对文件 fd 放行；`mmap` 支持文件映射（fd>=3 时把文件内容拷进页里）
+- [x] 验证：**动态版 busybox** `sh -c "echo one; echo two; echo three"` → 输出 `one` / `two` / `three`（`logs/g11-qemu.log`）
+- [x] `tools/run-g11.sh`：G1–G10 不回归 + G11 标记（`g11: busybox started`、`task: created Linux task busybox`、`g11 ok`）+ **整行顺序校验**（one → two → three）+ 反向 + 退出码；QEMU 退出码 0，日志 `logs/g11-qemu.log`、`logs/g11-run.log`
+- [ ] 还没做：getdents64（目录列举）、clone/execve（fork/exec）、线程/信号语义、文件系统对接（真实文件、持久化）、热路径白名单、共享页（vDSO 式）、**apk 真联网装软件**
 - 备注：G11 按原标准（“跑 shell 和一批 coreutils；有性能数据”）只是部分完成；apk 需要动态链接 + 文件系统 + 网络协议栈/TLS，距离较远
 
 ---

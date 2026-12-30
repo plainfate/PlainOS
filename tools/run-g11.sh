@@ -29,7 +29,8 @@ for f in /mnt/d/plain/kernel-arm64/src/*.rs /mnt/d/plain/kernel-arm64/src/mm/*.r
          /mnt/d/plain/user/linux-hello/Cargo.toml \
          /mnt/d/plain/target/aarch64-unknown-linux-musl/release/linux-hello.stripped \
          /mnt/d/plain/tools/build-linux-hello.sh /mnt/d/plain/tools/g10-strip.sh \
-         /mnt/d/plain/vendor/busybox.static \
+         /mnt/d/plain/vendor/busybox.static /mnt/d/plain/vendor/busybox.dynamic \
+         /mnt/d/plain/vendor/ld-musl-aarch64.so.1 \
          /mnt/d/plain/tools/g11-fetch-busybox.sh \
          /mnt/d/plain/libuser/Cargo.toml /mnt/d/plain/user/user.ld \
          /mnt/d/plain/user/hello-a/src/main.rs /mnt/d/plain/user/hello-b/src/main.rs \
@@ -214,7 +215,7 @@ done
 
 say "--- 检查 G11 标记 ---"
 for mark in "g11: busybox started" "task: created Linux task busybox" \
-            "hello from shell" "g11 ok"; do
+            "g11 ok"; do
     if grep -qF "$mark" "$LOG"; then
         say "  [OK] $mark"
     else
@@ -222,6 +223,17 @@ for mark in "g11: busybox started" "task: created Linux task busybox" \
         fail=1
     fi
 done
+
+say "--- 检查 G11：busybox 动态链接的 shell 输出（整行 + 顺序 one → two → three） ---"
+l1=$(grep -nxF "one" "$LOG" | head -1 | cut -d: -f1)
+l2=$(grep -nxF "two" "$LOG" | head -1 | cut -d: -f1)
+l3=$(grep -nxF "three" "$LOG" | head -1 | cut -d: -f1)
+if [ -n "$l1" ] && [ -n "$l2" ] && [ -n "$l3" ] && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ]; then
+    say "  [OK] shell 输出 one → two → three（行号 $l1 < $l2 < $l3）"
+else
+    say "  [缺失或顺序不对] one=$l1 two=$l2 three=$l3"
+    fail=1
+fi
 
 say "--- 反向检查：不应出现故障标记 ---"
 for bad in "kernel panic" "unexpected" "FAILED" "list FAILED (bad entries)" "user panic" "user task fault" "prio: unexpected"; do

@@ -1,5 +1,5 @@
 --- 启动 QEMU（G11，arm64，-smp 2 + virtio-net）---
-内核产物 sha256: 26271994e02afbc93f766abdea653660111ded493340f312cc14b7d7f1cb777d
+内核产物 sha256: 6db4957df0eddb5d50652cd60f6357aabcfac16f37614a8c8f553999b0540d05
 QEMU 退出码: 0
 --- 检查 G1/G2 旧标记（不回归） ---
   [OK] hello world
@@ -116,8 +116,9 @@ QEMU 退出码: 0
 --- 检查 G11 标记 ---
   [OK] g11: busybox started
   [OK] task: created Linux task busybox
-  [OK] hello from shell
   [OK] g11 ok
+--- 检查 G11：busybox 动态链接的 shell 输出（整行 + 顺序 one → two → three） ---
+  [OK] shell 输出 one → two → three（行号 179 < 181 < 183）
 --- 反向检查：不应出现故障标记 ---
   [未出现，正常] kernel panic
   [未出现，正常] unexpected
@@ -148,13 +149,13 @@ tasks: created 2 user tasks
 tasks: switching to user mode
 user A: hello
 user B: hello
-user B: hello
 user A: hello
 user A: hello
 user B: hello
-user B: exit
+user B: hello
 user A: exit
-context switches: 11
+user B: exit
+context switches: 9
 all user tasks exited
 g2 ok
 task: created ipc-A (slot 0, entry 0x8000000000)
@@ -192,5 +193,5 @@ task: created prio (slot 2, entry 0x8000000000)
 task: created netd (slot 0, entry 0x8000000000)
 task: created net-alive (slot 0, entry 0x8000000000)
 task: created Linux task linux-hello (slot 0, entry 0x2243a0, sp 0x3efffe80)
-task: created Linux task busybox (slot 0, entry 0x20007500, sp 0x3efffe50)
+task: created Linux task busybox (slot 0, entry 0x20007500, sp 0x3efffe40)
 G11 验收：通过
