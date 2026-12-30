@@ -1,5 +1,5 @@
 --- 启动 QEMU（G11，arm64，-smp 2 + virtio-net）---
-内核产物 sha256: cf346e76c7c18be4d019e74924383c7f7a94ac3b903dcf79593c729186e0c0f4
+内核产物 sha256: 3d153b3d892f16aa3627c3c24403b27eb0101183bba85b20720ec49eb3a5e20d
 QEMU 退出码: 0
 --- 检查 G1/G2 旧标记（不回归） ---
   [OK] hello world
@@ -117,9 +117,11 @@ QEMU 退出码: 0
   [OK] g11: busybox started
   [OK] task: created Linux task busybox
   [OK] g11 ok
---- 检查 G11：动态 busybox 的 shell 复合命令输出（整行 + 顺序 bin → dev → etc → lib → proc → done） ---
-  [OK] shell 复合命令输出 bin → dev → etc → lib → proc → done（行号 216 < 219 < 220 < 221 < 222 < 227）
---- 检查 G11：fork/exec 系统调用确实被用到（clone 220 / execve 221 / wait4 260） ---
+--- 检查 G11：busybox shell 管道命令的输出（echo hello | tr a-z A-Z → HELLO） ---
+  [OK] 管道命令输出整行 HELLO
+--- 检查 G11：管道 / fork / exec / wait 系统调用确实被用到（pipe2 59 / dup3 24 / clone 220 / execve 221 / wait4 260） ---
+  [OK] 用到系统调用 59
+  [OK] 用到系统调用 24
   [OK] 用到系统调用 220
   [OK] 用到系统调用 221
   [OK] 用到系统调用 260
@@ -144,7 +146,7 @@ page fault test: ok
 trap: page fault caught
 wx: text write blocked
 timer: frequency 62500000 Hz, interval 625000 ticks
-timer: ticks = 3
+timer: ticks = 4
 timer: irq ok
 g1 ok
 task: created A (slot 0, entry 0x8000000000)
@@ -153,13 +155,13 @@ tasks: created 2 user tasks
 tasks: switching to user mode
 user A: hello
 user B: hello
-user B: hello
 user A: hello
 user A: hello
 user B: hello
-user B: exit
+user B: hello
 user A: exit
-context switches: 11
+user B: exit
+context switches: 9
 all user tasks exited
 g2 ok
 task: created ipc-A (slot 0, entry 0x8000000000)
@@ -180,7 +182,7 @@ ipc A: permission denied ok
 ipc A: rights enlarge denied ok
 ipc A: double close ok
 ipc A: exit
-g3 context switches: 7
+g3 context switches: 9
 all ipc tasks exited
 g3 ok
 task: created seriald (slot 0, entry 0x8000000000)
@@ -197,5 +199,5 @@ task: created prio (slot 2, entry 0x8000000000)
 task: created netd (slot 0, entry 0x8000000000)
 task: created net-alive (slot 0, entry 0x8000000000)
 task: created Linux task linux-hello (slot 0, entry 0x2243a0, sp 0x3efffe80)
-task: created Linux task busybox (slot 0, entry 0x28069e5c, sp 0x3efffe10)
+task: created Linux task busybox (slot 0, entry 0x28069e5c, sp 0x3efffe00)
 G11 验收：通过

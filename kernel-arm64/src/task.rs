@@ -129,6 +129,9 @@ pub struct Task {
     pub linux_waiting: bool,
     /// G11：wait4 的 wstatus 用户指针（0 = 没有）。
     pub linux_wait_status_ptr: usize,
+    /// G11：阻塞在管道读上时：用户缓冲区指针和长度（usize::MAX = 没在等）。
+    pub pipe_wait_buf: usize,
+    pub pipe_wait_len: usize,
 }
 
 impl Task {
@@ -164,6 +167,8 @@ impl Task {
         linux_exited: false,
         linux_waiting: false,
         linux_wait_status_ptr: 0,
+        pipe_wait_buf: usize::MAX,
+        pipe_wait_len: 0,
     };
 }
 

@@ -227,6 +227,14 @@ fn init_g11_fs() {
         fs::FileEntry { path: "/bin/cat", data: USER_BUSYBOX_DYN },
         fs::FileEntry { path: "/bin/sh", data: USER_BUSYBOX_DYN },
         fs::FileEntry { path: "/bin/echo", data: USER_BUSYBOX_DYN },
+        fs::FileEntry { path: "/bin/tr", data: USER_BUSYBOX_DYN },
+        fs::FileEntry { path: "/bin/wc", data: USER_BUSYBOX_DYN },
+        fs::FileEntry { path: "/bin/grep", data: USER_BUSYBOX_DYN },
+        fs::FileEntry { path: "/bin/head", data: USER_BUSYBOX_DYN },
+        fs::FileEntry { path: "/bin/sort", data: USER_BUSYBOX_DYN },
+        fs::FileEntry { path: "/bin/uniq", data: USER_BUSYBOX_DYN },
+        fs::FileEntry { path: "/bin/cut", data: USER_BUSYBOX_DYN },
+        fs::FileEntry { path: "/bin/sed", data: USER_BUSYBOX_DYN },
     ]);
 }
 
@@ -239,7 +247,7 @@ pub fn start_g11_phase() -> bool {
     let _t = task::create_linux_task(
         USER_BUSYBOX_DYN,
         "busybox",
-        &[b"busybox", b"sh", b"-c", b"ls /; echo done"],
+        &[b"busybox", b"sh", b"-c", b"echo hello | tr a-z A-Z"],
         G11_ENVP,
     );
     console::write_line("g11: busybox started");

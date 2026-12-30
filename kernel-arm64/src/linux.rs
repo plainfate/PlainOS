@@ -8,6 +8,7 @@
 //! 目前只实现了让静态 musl hello world 跑起来所需的最小集合；未知调用打印一次并返回 -ENOSYS。
 
 use core::sync::atomic::{AtomicU64, Ordering};
+use core::cell::UnsafeCell;
 
 use crate::console;
 use crate::fs;
@@ -150,6 +151,96 @@ fn write_dirent(l0: usize, buf: usize, ino: u64, off: i64, dtype: u8, name: &[u8
     reclen
 }
 
+// ---------------------------------------------------------------------------
+// G11：管道（pipe2）——给 busybox shell 的 "cmd | cmd" 用
+// ---------------------------------------------------------------------------
+
+/// fd_file 里管道 fd 的编码：0x40 | (id << 1) | is_write。
+const PIPE_FD_BASE: u8 = 0x40;
+const MAX_PIPES: usize = 8;
+const PIPE_BUF_SIZE: usize = 1024;
+
+#[derive(Clone, Copy)]
+struct Pipe {
+    buf: [u8; PIPE_BUF_SIZE],
+    head: usize,
+    len: usize,
+    readers: u8,
+    writers: u8,
+    /// 阻塞等数据的任务槽位（usize::MAX = 没有）。
+    waiter: usize,
+}
+
+impl Pipe {
+    const EMPTY: Pipe = Pipe {
+        buf: [0; PIPE_BUF_SIZE],
+        head: 0,
+        len: 0,
+        readers: 0,
+        writers: 0,
+        waiter: usize::MAX,
+    };
+}
+
+struct PipeTable(UnsafeCell<[Pipe; MAX_PIPES]>);
+// SAFETY: 单核；只在系统调用路径里访问。
+unsafe impl Sync for PipeTable {}
+
+static PIPES: PipeTable = PipeTable(UnsafeCell::new([Pipe::EMPTY; MAX_PIPES]));
+
+fn pipes() -> &'static mut [Pipe; MAX_PIPES] {
+    // SAFETY: 单核；系统调用路径独占访问。
+    unsafe { &mut *PIPES.0.get() }
+}
+
+fn is_pipe_fd(fi: u8) -> bool {
+    fi >= PIPE_FD_BASE && fi < 0x80
+}
+
+/// 从管道读数据到用户缓冲（尽量多读），返回读到的字节数。
+fn pipe_read_into(pid: usize, l0: usize, buf: usize, len: usize) -> usize {
+    let p = &mut pipes()[pid];
+    let n = core::cmp::min(len, p.len);
+    for i in 0..n {
+        let b = p.buf[(p.head + i) % PIPE_BUF_SIZE];
+        write_user(l0, buf + i, &[b]);
+    }
+    p.head = (p.head + n) % PIPE_BUF_SIZE;
+    p.len -= n;
+    n
+}
+
+/// 写管道；返回写入字节数（空间满时可能少于 len）。
+fn pipe_write_from(pid: usize, l0: usize, buf: usize, len: usize) -> usize {
+    let p = &mut pipes()[pid];
+    let space = PIPE_BUF_SIZE - p.len;
+    let n = core::cmp::min(len, space);
+    for i in 0..n {
+        let mut b = [0u8; 1];
+        if let Some(pa) = pagetable::linux_user_phys(l0, buf + i) {
+            // SAFETY: pa 是已映射的用户页。
+            b[0] = unsafe { *(pa as *const u8) };
+        }
+        let tail = (p.head + p.len) % PIPE_BUF_SIZE;
+        p.buf[tail] = b[0];
+        p.len += 1;
+    }
+    // 唤醒等数据的任务：把数据直接写进它的用户缓冲
+    let w = p.waiter;
+    if w != usize::MAX && p.len > 0 {
+        let wt = task::task_at(w);
+        if wt.state == TaskState::Blocked {
+            let wn = core::cmp::min(p.len, wt.pipe_wait_len);
+            let got = pipe_read_into(pid, wt.l0, wt.pipe_wait_buf, wn);
+            wt.pipe_wait_buf = usize::MAX;
+            wt.state = TaskState::Ready;
+            wt.pending_result = Some((got as u64, 0));
+        }
+        p.waiter = usize::MAX;
+    }
+    n
+}
+
 /// 写目标必须可写（G10 审查：只查 EL0 可读会绕过用户页只读保护）。
 fn check_buf_writable(l0: usize, ptr: usize, len: usize) -> bool {
     pagetable::linux_range_writable(l0, ptr, len)
@@ -218,7 +309,21 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             let fd = frame.regs[0] as i64;
             let buf = frame.regs[1] as usize;
             let len = frame.regs[2] as usize;
-            if fd != 1 && fd != 2 {
+            let is_pipe_w = fd >= 0 && fd < 16 && {
+                let fi = task::task_at(cur).fd_file[fd as usize];
+                is_pipe_fd(fi) && (fi & 1) == 1
+            };
+            if is_pipe_w {
+                if len > 4096 || !check_buf(l0, buf, len) {
+                    EFAULT
+                } else {
+                    let fi = task::task_at(cur).fd_file[fd as usize];
+                    let pid = ((fi - PIPE_FD_BASE) >> 1) as usize;
+                    pipe_write_from(pid, l0, buf, len) as i64
+                }
+            } else if fd == 0 {
+                EBADF
+            } else if fd != 1 && fd != 2 {
                 EBADF
             } else if len == 0 {
                 // Linux 允许 len=0 时 buf 是任意值（不检查指针）
@@ -247,6 +352,30 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             let fd = frame.regs[0] as i64;
             let buf = frame.regs[1] as usize;
             let len = frame.regs[2] as usize;
+            let pipe_fi = if fd >= 0 && fd < 16 { task::task_at(cur).fd_file[fd as usize] } else { 0xFF };
+            if is_pipe_fd(pipe_fi) && (pipe_fi & 1) == 0 {
+                // 管道读端
+                if !check_buf_writable(l0, buf, len) {
+                    EFAULT
+                } else {
+                    let pid = ((pipe_fi - PIPE_FD_BASE) >> 1) as usize;
+                    let p = &mut pipes()[pid];
+                    if p.len > 0 {
+                        pipe_read_into(pid, l0, buf, len) as i64
+                    } else if p.writers == 0 {
+                        0 // 所有写端关闭：EOF
+                    } else {
+                        // 阻塞等写端送数据
+                        p.waiter = cur;
+                        let t = task::task_at(cur);
+                        t.pipe_wait_buf = buf;
+                        t.pipe_wait_len = len;
+                        t.state = TaskState::Blocked;
+                        frame.regs[0] = 0;
+                        return true;
+                    }
+                }
+            } else {
             if fd < 3 || fd >= 16 || !check_buf_writable(l0, buf, len) {
                 if fd == 0 {
                     0 // stdin：EOF
@@ -271,6 +400,7 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                 } else {
                     EBADF
                 }
+            }
             }
         }
         66 => {
@@ -403,8 +533,31 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
         57 => {
             // close(fd)
             let fd = frame.regs[0] as i64;
-            if fd >= 3 && fd < 16 && task::task_at(cur).fd_file[fd as usize] != 0xFF {
+            if fd >= 0 && fd < 16 && task::task_at(cur).fd_file[fd as usize] != 0xFF {
                 let t = task::task_at(cur);
+                let fi = t.fd_file[fd as usize];
+                if is_pipe_fd(fi) {
+                    let pid = ((fi - PIPE_FD_BASE) >> 1) as usize;
+                    let p = &mut pipes()[pid];
+                    if (fi & 1) == 1 {
+                        p.writers = p.writers.saturating_sub(1);
+                        if p.writers == 0 {
+                            // 写端全关：唤醒等读的任务（EOF）
+                            let w = p.waiter;
+                            if w != usize::MAX {
+                                let wt = task::task_at(w);
+                                if wt.state == TaskState::Blocked {
+                                    wt.pipe_wait_buf = usize::MAX;
+                                    wt.state = TaskState::Ready;
+                                    wt.pending_result = Some((0, 0));
+                                }
+                                p.waiter = usize::MAX;
+                            }
+                        }
+                    } else {
+                        p.readers = p.readers.saturating_sub(1);
+                    }
+                }
                 t.fd_file[fd as usize] = 0xFF;
                 t.fd_pos[fd as usize] = 0;
                 0
@@ -412,6 +565,69 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                 0
             } else {
                 EBADF
+            }
+        }
+        59 => {
+            // pipe2(pipefd[2], flags)
+            let ptr = frame.regs[0] as usize;
+            if !check_buf_writable(l0, ptr, 8) {
+                EFAULT
+            } else {
+                let mut id = usize::MAX;
+                for i in 0..MAX_PIPES {
+                    let p = pipes()[i];
+                    if p.readers == 0 && p.writers == 0 && p.len == 0 {
+                        id = i;
+                        break;
+                    }
+                }
+                if id == usize::MAX {
+                    ENOMEM
+                } else {
+                    let t = task::task_at(cur);
+                    let rfd = fd_alloc(t);
+                    // 先占用读端 fd，否则第二次 fd_alloc 会再返回同一个 fd
+                    if let Some(r) = rfd {
+                        t.fd_file[r] = 0xFE;
+                    }
+                    let wfd = if rfd.is_some() { fd_alloc(t) } else { None };
+                    match (rfd, wfd) {
+                        (Some(r), Some(w)) => {
+                            pipes()[id] = Pipe::EMPTY;
+                            pipes()[id].readers = 1;
+                            pipes()[id].writers = 1;
+                            t.fd_file[r] = PIPE_FD_BASE | ((id as u8) << 1);
+                            t.fd_file[w] = PIPE_FD_BASE | ((id as u8) << 1) | 1;
+                            write_user(l0, ptr, &(r as u32).to_le_bytes());
+                            write_user(l0, ptr + 4, &(w as u32).to_le_bytes());
+                            0
+                        }
+                        _ => {
+                            if let Some(r) = rfd {
+                                t.fd_file[r] = 0xFF;
+                            }
+                            ENOMEM
+                        }
+                    }
+                }
+            }
+        }
+        24 => {
+            // dup3(oldfd, newfd, flags)
+            let oldfd = frame.regs[0] as i64;
+            let newfd = frame.regs[1] as i64;
+            if oldfd < 0 || oldfd >= 16 || newfd < 0 || newfd >= 16 || oldfd == newfd {
+                EINVAL
+            } else {
+                let t = task::task_at(cur);
+                let fi = t.fd_file[oldfd as usize];
+                if fi == 0xFF && oldfd > 2 {
+                    EBADF
+                } else {
+                    t.fd_file[newfd as usize] = fi;
+                    t.fd_pos[newfd as usize] = t.fd_pos[oldfd as usize];
+                    newfd as i64
+                }
             }
         }
         56 => {

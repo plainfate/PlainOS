@@ -224,23 +224,16 @@ for mark in "g11: busybox started" "task: created Linux task busybox" \
     fi
 done
 
-say "--- 检查 G11：动态 busybox 的 shell 复合命令输出（整行 + 顺序 bin → dev → etc → lib → proc → done） ---"
-l1=$(grep -nxF "bin" "$LOG" | head -1 | cut -d: -f1)
-l2=$(grep -nxF "dev" "$LOG" | head -1 | cut -d: -f1)
-l3=$(grep -nxF "etc" "$LOG" | head -1 | cut -d: -f1)
-l4=$(grep -nxF "lib" "$LOG" | head -1 | cut -d: -f1)
-l5=$(grep -nxF "proc" "$LOG" | head -1 | cut -d: -f1)
-l6=$(grep -nxF "done" "$LOG" | head -1 | cut -d: -f1)
-if [ -n "$l1" ] && [ -n "$l2" ] && [ -n "$l3" ] && [ -n "$l4" ] && [ -n "$l5" ] && [ -n "$l6" ] \
-   && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ] && [ "$l3" -lt "$l4" ] && [ "$l4" -lt "$l5" ] && [ "$l5" -lt "$l6" ]; then
-    say "  [OK] shell 复合命令输出 bin → dev → etc → lib → proc → done（行号 $l1 < $l2 < $l3 < $l4 < $l5 < $l6）"
+say "--- 检查 G11：busybox shell 管道命令的输出（echo hello | tr a-z A-Z → HELLO） ---"
+if grep -qxF "HELLO" "$LOG"; then
+    say "  [OK] 管道命令输出整行 HELLO"
 else
-    say "  [缺失或顺序不对] bin=$l1 dev=$l2 etc=$l3 lib=$l4 proc=$l5 done=$l6"
+    say "  [缺失] 管道命令没有输出 HELLO"
     fail=1
 fi
 
-say "--- 检查 G11：fork/exec 系统调用确实被用到（clone 220 / execve 221 / wait4 260） ---"
-for nr in 220 221 260; do
+say "--- 检查 G11：管道 / fork / exec / wait 系统调用确实被用到（pipe2 59 / dup3 24 / clone 220 / execve 221 / wait4 260） ---"
+for nr in 59 24 220 221 260; do
     if grep -qF "linux: syscall $nr " "$LOG"; then
         say "  [OK] 用到系统调用 $nr"
     else
