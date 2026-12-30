@@ -1,5 +1,5 @@
 --- 启动 QEMU（G11，arm64，-smp 2 + virtio-net）---
-内核产物 sha256: 6db4957df0eddb5d50652cd60f6357aabcfac16f37614a8c8f553999b0540d05
+内核产物 sha256: 23d17d485721cf70820eeb4caca43f4782df8a3dea0ec843fd390c0c8ebd2dac
 QEMU 退出码: 0
 --- 检查 G1/G2 旧标记（不回归） ---
   [OK] hello world
@@ -117,8 +117,8 @@ QEMU 退出码: 0
   [OK] g11: busybox started
   [OK] task: created Linux task busybox
   [OK] g11 ok
---- 检查 G11：busybox 动态链接的 shell 输出（整行 + 顺序 one → two → three） ---
-  [OK] shell 输出 one → two → three（行号 179 < 181 < 183）
+--- 检查 G11：动态 busybox 的 ls / 输出（整行 + 顺序 bin → dev → etc → lib → proc） ---
+  [OK] ls 输出 bin → dev → etc → lib → proc（行号 183 < 186 < 187 < 188 < 189）
 --- 反向检查：不应出现故障标记 ---
   [未出现，正常] kernel panic
   [未出现，正常] unexpected
@@ -140,7 +140,7 @@ page fault test: ok
 trap: page fault caught
 wx: text write blocked
 timer: frequency 62500000 Hz, interval 625000 ticks
-timer: ticks = 4
+timer: ticks = 3
 timer: irq ok
 g1 ok
 task: created A (slot 0, entry 0x8000000000)
@@ -176,7 +176,7 @@ ipc A: permission denied ok
 ipc A: rights enlarge denied ok
 ipc A: double close ok
 ipc A: exit
-g3 context switches: 9
+g3 context switches: 7
 all ipc tasks exited
 g3 ok
 task: created seriald (slot 0, entry 0x8000000000)
@@ -193,5 +193,5 @@ task: created prio (slot 2, entry 0x8000000000)
 task: created netd (slot 0, entry 0x8000000000)
 task: created net-alive (slot 0, entry 0x8000000000)
 task: created Linux task linux-hello (slot 0, entry 0x2243a0, sp 0x3efffe80)
-task: created Linux task busybox (slot 0, entry 0x20007500, sp 0x3efffe40)
+task: created Linux task busybox (slot 0, entry 0x20007500, sp 0x3efffe70)
 G11 验收：通过

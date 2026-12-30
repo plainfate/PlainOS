@@ -224,14 +224,17 @@ for mark in "g11: busybox started" "task: created Linux task busybox" \
     fi
 done
 
-say "--- 检查 G11：busybox 动态链接的 shell 输出（整行 + 顺序 one → two → three） ---"
-l1=$(grep -nxF "one" "$LOG" | head -1 | cut -d: -f1)
-l2=$(grep -nxF "two" "$LOG" | head -1 | cut -d: -f1)
-l3=$(grep -nxF "three" "$LOG" | head -1 | cut -d: -f1)
-if [ -n "$l1" ] && [ -n "$l2" ] && [ -n "$l3" ] && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ]; then
-    say "  [OK] shell 输出 one → two → three（行号 $l1 < $l2 < $l3）"
+say "--- 检查 G11：动态 busybox 的 ls / 输出（整行 + 顺序 bin → dev → etc → lib → proc） ---"
+l1=$(grep -nxF "bin" "$LOG" | head -1 | cut -d: -f1)
+l2=$(grep -nxF "dev" "$LOG" | head -1 | cut -d: -f1)
+l3=$(grep -nxF "etc" "$LOG" | head -1 | cut -d: -f1)
+l4=$(grep -nxF "lib" "$LOG" | head -1 | cut -d: -f1)
+l5=$(grep -nxF "proc" "$LOG" | head -1 | cut -d: -f1)
+if [ -n "$l1" ] && [ -n "$l2" ] && [ -n "$l3" ] && [ -n "$l4" ] && [ -n "$l5" ] \
+   && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ] && [ "$l3" -lt "$l4" ] && [ "$l4" -lt "$l5" ]; then
+    say "  [OK] ls 输出 bin → dev → etc → lib → proc（行号 $l1 < $l2 < $l3 < $l4 < $l5）"
 else
-    say "  [缺失或顺序不对] one=$l1 two=$l2 three=$l3"
+    say "  [缺失或顺序不对] bin=$l1 dev=$l2 etc=$l3 lib=$l4 proc=$l5"
     fail=1
 fi
 

@@ -231,7 +231,7 @@ pub fn start_g11_phase() -> bool {
     let _t = task::create_linux_task(
         USER_BUSYBOX_DYN,
         "busybox",
-        &[b"busybox", b"sh", b"-c", b"echo one; echo two; echo three"],
+        &[b"busybox", b"ls", b"/"],
     );
     console::write_line("g11: busybox started");
     true

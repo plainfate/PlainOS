@@ -85,6 +85,30 @@ fn write_stat(l0: usize, buf: usize, mode: u32, size: u64) {
     write_user(l0, buf, &st);
 }
 
+/// G11：内嵌目录路径表（fd_file 的高位 0x80 用来标记“这是目录”）。
+const DIR_PATHS: &[&[u8]] = &[b"/", b"/bin", b"/dev", b"/etc", b"/lib", b"/proc", b"/proc/self"];
+
+fn dir_index(path: &[u8]) -> Option<usize> {
+    DIR_PATHS.iter().position(|p| *p == path)
+}
+
+fn is_dir_fd(fi: u8) -> bool {
+    fi >= 0x80
+}
+
+/// 写一个 linux_dirent64（d_ino、d_off、d_reclen、d_type、名字、NUL，8 字节对齐）。
+fn write_dirent(l0: usize, buf: usize, ino: u64, off: i64, dtype: u8, name: &[u8]) -> usize {
+    let reclen = (19 + name.len() + 1 + 7) & !7;
+    let mut rec = [0u8; 280];
+    rec[0..8].copy_from_slice(&ino.to_le_bytes());
+    rec[8..16].copy_from_slice(&off.to_le_bytes());
+    rec[16..18].copy_from_slice(&(reclen as u16).to_le_bytes());
+    rec[18] = dtype;
+    rec[19..19 + name.len()].copy_from_slice(name);
+    write_user(l0, buf, &rec[..reclen]);
+    reclen
+}
+
 /// 写目标必须可写（G10 审查：只查 EL0 可读会绕过用户页只读保护）。
 fn check_buf_writable(l0: usize, ptr: usize, len: usize) -> bool {
     pagetable::linux_range_writable(l0, ptr, len)
@@ -208,6 +232,50 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                 }
             }
         }
+        66 => {
+            // writev(fd, iov, iovcnt)：每项是 (base u64, len u64)
+            let fd = frame.regs[0] as i64;
+            let iov = frame.regs[1] as usize;
+            let iovcnt = frame.regs[2] as usize;
+            if fd != 1 && fd != 2 {
+                EBADF
+            } else if iovcnt > 16 {
+                EINVAL
+            } else {
+                let mut total = 0usize;
+                let mut ok = true;
+                for i in 0..iovcnt {
+                    let ent = iov + i * 16;
+                    let mut raw = [0u8; 16];
+                    if !check_buf(l0, ent, 16) || !copy_from_user(l0, ent, &mut raw) {
+                        ok = false;
+                        break;
+                    }
+                    let base = u64::from_le_bytes([
+                        raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+                    ]) as usize;
+                    let len = u64::from_le_bytes([
+                        raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15],
+                    ]) as usize;
+                    let mut off = 0usize;
+                    while off < len {
+                        let n = core::cmp::min(len - off, 512);
+                        let mut tmp = [0u8; 512];
+                        if !check_buf(l0, base + off, n) || !copy_from_user(l0, base + off, &mut tmp[..n]) {
+                            ok = false;
+                            break;
+                        }
+                        console::write_bytes(&tmp[..n]);
+                        off += n;
+                        total += n;
+                    }
+                    if !ok {
+                        break;
+                    }
+                }
+                if ok { total as i64 } else { EFAULT }
+            }
+        }
         67 => {
             // pread64(fd, buf, count, offset)：从 offset 读，不改变文件位置
             let fd = frame.regs[0] as i64;
@@ -228,6 +296,31 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                         write_user(l0, buf, &f.data[off..off + n]);
                         n as i64
                     }
+                } else {
+                    EBADF
+                }
+            }
+        }
+        71 => {
+            // sendfile(out_fd, in_fd, offset_ptr, count)：从内嵌文件拷到串口
+            let out_fd = frame.regs[0] as i64;
+            let in_fd = frame.regs[1] as i64;
+            let count = frame.regs[3] as usize;
+            if out_fd != 1 && out_fd != 2 {
+                EBADF
+            } else if in_fd < 3 || in_fd >= 16 {
+                EBADF
+            } else {
+                let t = task::task_at(cur);
+                let fi = t.fd_file[in_fd as usize];
+                if fi == 0xFF || is_dir_fd(fi) {
+                    EBADF
+                } else if let Some(f) = fs::by_index(fi as usize) {
+                    let pos = t.fd_pos[in_fd as usize];
+                    let n = core::cmp::min(count, f.data.len().saturating_sub(pos));
+                    console::write_bytes(&f.data[pos..pos + n]);
+                    t.fd_pos[in_fd as usize] = pos + n;
+                    n as i64
                 } else {
                     EBADF
                 }
@@ -285,9 +378,10 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             let path_ptr = frame.regs[1] as usize;
             let mut path = [0u8; 256];
             match read_user_path(l0, path_ptr, &mut path) {
-                Some(n) => match fs::index_of(&path[..n]) {
-                    Some(idx) => {
-                        let t = task::task_at(cur);
+                Some(n) => {
+                    let p = &path[..n];
+                    let t = task::task_at(cur);
+                    if let Some(idx) = fs::index_of(p) {
                         match fd_alloc(t) {
                             Some(fd) => {
                                 t.fd_file[fd] = idx as u8;
@@ -296,9 +390,19 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                             }
                             None => ENOMEM,
                         }
+                    } else if let Some(di) = dir_index(p) {
+                        match fd_alloc(t) {
+                            Some(fd) => {
+                                t.fd_file[fd] = 0x80 | di as u8;
+                                t.fd_pos[fd] = 0;
+                                fd as i64
+                            }
+                            None => ENOMEM,
+                        }
+                    } else {
+                        ENOENT
                     }
-                    None => ENOENT,
-                },
+                }
                 None => EFAULT,
             }
         }
@@ -337,7 +441,10 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                     0
                 } else if fd >= 3 && fd < 16 {
                     let fi = task::task_at(cur).fd_file[fd as usize];
-                    if fi != 0xFF {
+                    if is_dir_fd(fi) {
+                        write_stat(l0, buf, 0o040755, 0);
+                        0
+                    } else if fi != 0xFF {
                         if let Some(f) = fs::by_index(fi as usize) {
                             write_stat(l0, buf, 0o100644, f.data.len() as u64);
                             0
@@ -375,7 +482,14 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                         write_stat(l0, buf, 0o100644, f.data.len() as u64);
                         0
                     }
-                    None => ENOENT,
+                    None => {
+                        if fs::is_dir(&path[..n]) {
+                            write_stat(l0, buf, 0o040755, 0);
+                            0
+                        } else {
+                            ENOENT
+                        }
+                    }
                 }
             }
         }
@@ -401,7 +515,53 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                 None => EFAULT,
             }
         }
-        61 => ENOENT, // getdents64
+        61 => {
+            // getdents64(fd, dirp, count)
+            let fd = frame.regs[0] as i64;
+            let buf = frame.regs[1] as usize;
+            let count = frame.regs[2] as usize;
+            if fd < 3 || fd >= 16 {
+                EBADF
+            } else {
+                let t = task::task_at(cur);
+                let fi = t.fd_file[fd as usize];
+                if !is_dir_fd(fi) {
+                    EBADF
+                } else {
+                    let di = (fi & 0x7f) as usize;
+                    if di >= DIR_PATHS.len() {
+                        EBADF
+                    } else {
+                        let path = DIR_PATHS[di];
+                        let total = fs::dir_count(path);
+                        let mut pos = t.fd_pos[fd as usize];
+                        let mut written = 0usize;
+                        while pos < total {
+                            let (name, is_dir) = match fs::dir_entry(path, pos) {
+                                Some(e) => e,
+                                None => break,
+                            };
+                            let reclen = (19 + name.len() + 1 + 7) & !7;
+                            if written + reclen > count || !check_buf_writable(l0, buf + written, reclen) {
+                                break;
+                            }
+                            write_dirent(
+                                l0,
+                                buf + written,
+                                (pos + 1) as u64,
+                                (pos + 1) as i64,
+                                if is_dir { 4 } else { 8 },
+                                name.as_bytes(),
+                            );
+                            written += reclen;
+                            pos += 1;
+                        }
+                        t.fd_pos[fd as usize] = pos;
+                        written as i64
+                    }
+                }
+            }
+        }
         17 => ENOENT, // getcwd
 
         // ---- 任务生命周期 ----

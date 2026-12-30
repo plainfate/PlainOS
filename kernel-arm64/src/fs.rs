@@ -82,3 +82,74 @@ pub fn index_of(path: &[u8]) -> Option<usize> {
     }
     None
 }
+
+// ---------------------------------------------------------------------------
+// G11：最小目录树（getdents64 用；文件内容仍在 FILES 表里）
+// ---------------------------------------------------------------------------
+
+/// 目录条目：父目录 + 名字 + 是否目录。
+pub struct DirEnt {
+    pub parent: &'static str,
+    pub name: &'static str,
+    pub is_dir: bool,
+}
+
+/// 静态目录树（G11：够动态链接器和 busybox 列目录用）。
+pub const DIRENTS: &[DirEnt] = &[
+    DirEnt { parent: "/", name: "bin", is_dir: true },
+    DirEnt { parent: "/", name: "dev", is_dir: true },
+    DirEnt { parent: "/", name: "etc", is_dir: true },
+    DirEnt { parent: "/", name: "lib", is_dir: true },
+    DirEnt { parent: "/", name: "proc", is_dir: true },
+    DirEnt { parent: "/bin", name: "busybox", is_dir: false },
+    DirEnt { parent: "/lib", name: "ld-musl-aarch64.so.1", is_dir: false },
+    DirEnt { parent: "/lib", name: "libc.musl-aarch64.so.1", is_dir: false },
+    DirEnt { parent: "/etc", name: "ld-musl-aarch64.path", is_dir: false },
+    DirEnt { parent: "/proc", name: "self", is_dir: true },
+    DirEnt { parent: "/proc/self", name: "exe", is_dir: false },
+];
+
+/// 这个路径是不是目录（"/"、"/bin"、"/lib"、"/etc"、"/proc"、"/proc/self" 或任何 DirEnt 的 parent）。
+pub fn is_dir(path: &[u8]) -> bool {
+    if path == b"/" {
+        return true;
+    }
+    for d in DIRENTS {
+        if !d.is_dir {
+            continue;
+        }
+        // 拼出完整路径：parent 是 "/" 时是 "/name"，否则 "parent/name"
+        let mut buf = [0u8; 64];
+        let p = d.parent.as_bytes();
+        let n = d.name.as_bytes();
+        if p.len() + 1 + n.len() > buf.len() {
+            continue;
+        }
+        buf[..p.len()].copy_from_slice(p);
+        let mut len = p.len();
+        if p != b"/" {
+            buf[len] = b'/';
+            len += 1;
+        }
+        buf[len..len + n.len()].copy_from_slice(n);
+        len += n.len();
+        if &buf[..len] == path {
+            return true;
+        }
+    }
+    false
+}
+
+/// 取目录 `dir` 的第 `idx` 个条目。
+pub fn dir_entry(dir: &[u8], idx: usize) -> Option<(&'static str, bool)> {
+    DIRENTS
+        .iter()
+        .filter(|d| d.parent.as_bytes() == dir)
+        .nth(idx)
+        .map(|d| (d.name, d.is_dir))
+}
+
+/// 目录里条目总数。
+pub fn dir_count(dir: &[u8]) -> usize {
+    DIRENTS.iter().filter(|d| d.parent.as_bytes() == dir).count()
+}
