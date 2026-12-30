@@ -199,6 +199,9 @@
 - [x] **`busybox ls /` 成功**：输出 `bin dev etc lib proc`，退出码 0；`tools/run-g11.sh` 改为校验 ls 的整行输出顺序；QEMU 退出码 0
 - [x] **fork / exec / wait4 跑通**（2026-12-31）：`clone(220)`（只支持 fork：SIGCHLD、stack=0，CLONE_VM/自定义栈返回 ENOSYS）；`pagetable::clone_linux_address_space`（深拷贝 Linux 地址空间：L0/L1/l2_dev 副本 + 逐页复制用户页，设备块共享）；`task::fork_linux`（复制 TrapFrame，子 x0=0，父返回子 pid）；`execve(221)`（`linux_build_image` 重建地址空间、argv/envp、切换 TTBR0、重置寄存器）；`wait4(260)`（已退出子任务直接回收，否则阻塞等 `exit_current` 唤醒）；`create_linux_task` 加 **envp** 支持（PATH/HOME/TERM）；fs 加 `/bin/busybox`、`/bin/ls`、`/bin/cat`、`/bin/sh`、`/bin/echo` 条目
 - [x] **`busybox sh -c "ls /; echo done"` 成功**：输出 `bin dev etc lib proc done`；日志确认用到系统调用 220（clone）、221（execve）、260（wait4）；`tools/run-g11.sh` 校验输出顺序 + 三个系统调用；QEMU 退出码 0
+- [x] **管道（pipe2）跑通**（2026-12-31）：`pipe2(59)`（8 个管道、1024 B 环形缓冲、读/写端引用计数）；`dup3(24)`；`read` 在空管道且有写端时阻塞（`pipe_wait_buf/len`），写端写入或关闭时唤醒；`write`/`read`/`close` 支持 fd 0/1/2 上的管道 fd（dup3 重定向后）；修了 pipe2 两次 fd_alloc 返回同一 fd 的 bug（读端先占位 0xFE）
+- [x] fs 增补 applet 条目：`/bin/tr`、`/bin/wc`、`/bin/grep`、`/bin/head`、`/bin/sort`、`/bin/uniq`、`/bin/cut`、`/bin/sed`（共 16 个文件项，达到 MAX_FILES 上限）
+- [x] **`busybox sh -c "echo hello | tr a-z A-Z"` 成功**：输出 `HELLO`；日志确认用到 pipe2(59)、dup3(24)、clone(220)、execve(221)、wait4(260)；`tools/run-g11.sh` 校验整行 HELLO + 5 个系统调用；QEMU 退出码 0
 - [ ] 还没做：线程（CLONE_VM/共享地址空间）、信号语义、真实文件系统对接（持久化）、热路径白名单、共享页（vDSO 式）、**apk 真联网装软件**
 - 备注：G11 按原标准（“跑 shell 和一批 coreutils；有性能数据”）只是部分完成；apk 需要动态链接 + 文件系统 + 网络协议栈/TLS，距离较远
 
