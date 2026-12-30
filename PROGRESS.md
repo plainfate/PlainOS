@@ -197,7 +197,9 @@
 - [x] `tools/run-g11.sh`：G1–G10 不回归 + G11 标记（`g11: busybox started`、`task: created Linux task busybox`、`g11 ok`）+ **整行顺序校验**（one → two → three）+ 反向 + 退出码；QEMU 退出码 0，日志 `logs/g11-qemu.log`、`logs/g11-run.log`
 - [x] **getdents64 + 最小目录树**（2026-12-31）：`fs::DIRENTS` 静态目录（/、/bin、/dev、/etc、/lib、/proc、/proc/self）；openat 对目录返回 fd（fd_file 高位 0x80 标记）；getdents64 写 linux_dirent64；fstat/newfstatat 对目录返回 S_IFDIR；`writev`(66) 与 `sendfile`(71)（busybox cat/ls 用）；修了 `fs::is_dir` 判断写错（把 /bin 等误判为不存在）的 bug
 - [x] **`busybox ls /` 成功**：输出 `bin dev etc lib proc`，退出码 0；`tools/run-g11.sh` 改为校验 ls 的整行输出顺序；QEMU 退出码 0
-- [ ] 还没做：clone/execve（fork/exec —— 试过 `sh -c "ls /"` 报 `ls: not found`，因为 PATH 为空且没有 fork/exec，Alpine busybox 也没开 standalone shell）、线程/信号语义、文件系统对接（真实文件、持久化）、热路径白名单、共享页（vDSO 式）、**apk 真联网装软件**
+- [x] **fork / exec / wait4 跑通**（2026-12-31）：`clone(220)`（只支持 fork：SIGCHLD、stack=0，CLONE_VM/自定义栈返回 ENOSYS）；`pagetable::clone_linux_address_space`（深拷贝 Linux 地址空间：L0/L1/l2_dev 副本 + 逐页复制用户页，设备块共享）；`task::fork_linux`（复制 TrapFrame，子 x0=0，父返回子 pid）；`execve(221)`（`linux_build_image` 重建地址空间、argv/envp、切换 TTBR0、重置寄存器）；`wait4(260)`（已退出子任务直接回收，否则阻塞等 `exit_current` 唤醒）；`create_linux_task` 加 **envp** 支持（PATH/HOME/TERM）；fs 加 `/bin/busybox`、`/bin/ls`、`/bin/cat`、`/bin/sh`、`/bin/echo` 条目
+- [x] **`busybox sh -c "ls /; echo done"` 成功**：输出 `bin dev etc lib proc done`；日志确认用到系统调用 220（clone）、221（execve）、260（wait4）；`tools/run-g11.sh` 校验输出顺序 + 三个系统调用；QEMU 退出码 0
+- [ ] 还没做：线程（CLONE_VM/共享地址空间）、信号语义、真实文件系统对接（持久化）、热路径白名单、共享页（vDSO 式）、**apk 真联网装软件**
 - 备注：G11 按原标准（“跑 shell 和一批 coreutils；有性能数据”）只是部分完成；apk 需要动态链接 + 文件系统 + 网络协议栈/TLS，距离较远
 
 ---
