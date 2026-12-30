@@ -106,6 +106,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "user-pfs"
+version = "0.1.0"
+dependencies = [
+ "libuser",
+]
+
+[[package]]
 name = "user-prio"
 version = "0.1.0"
 dependencies = [

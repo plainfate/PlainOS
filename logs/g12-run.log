@@ -1,0 +1,48 @@
+--- 准备磁盘镜像（1 MiB，全 0）---
+磁盘镜像: /mnt/d/plain/logs/g12-disk.img (1048576 字节)
+内核产物 sha256: ab6ba071941d4bcfd40a49262235e96fa702ec843f846f35b80d1dc9437a1e21
+--- 第一次启动 QEMU（G12：格式化 + 写入）---
+QEMU 第 1 次退出码: 0
+--- 第二次启动 QEMU（G12：读回）---
+QEMU 第 2 次退出码: 0
+--- 第 1 次启动：G12 标记 ---
+  [OK] g12: pfs started
+  [OK] pfs: up
+  [OK] pfs: virtio-blk device found
+  [OK] pfs: formatting disk
+  [OK] pfs: formatted
+  [OK] pfs: wrote hello.txt
+  [OK] pfs: exit
+  [OK] g12 ok
+--- 第 2 次启动：G12 标记（持久化） ---
+  [OK] g12: pfs started
+  [OK] pfs: found existing filesystem
+  [OK] pfs: read hello from PLAINFS1
+  [OK] pfs: persisted ok
+  [OK] pfs: exit
+  [OK] g12 ok
+--- 第 2 次启动：G1–G11 关键标记不回归 ---
+  [OK] hello world
+  [OK] g2 ok
+  [OK] g3 ok
+  [OK] g4 ok
+  [OK] g5 ok
+  [OK] g6 ok
+  [OK] g7 ok
+  [OK] g9 ok
+  [OK] g10 ok
+  [OK] g11 ok
+  [OK] hello from linux
+  [OK] G11 管道命令输出 HELLO
+--- 反向检查：不应出现故障标记 ---
+  （反向检查完成）
+--- 第 2 次启动的内核输出（G12 相关） ---
+g12: pfs started
+pfs: up
+pfs: virtio-blk device found
+pfs: found existing filesystem
+pfs: read hello from PLAINFS1
+pfs: persisted ok
+pfs: exit
+g12 ok
+G12 验收：通过

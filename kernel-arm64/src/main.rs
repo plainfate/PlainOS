@@ -334,6 +334,27 @@ pub fn start_g9_alive_phase() -> bool {
     true
 }
 
+/// G12：用户态 virtio-blk 驱动 + 持久化文件系统（PLAINFS1）。
+static USER_PFS: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-none/release/user-pfs");
+
+/// G12 阶段：把 virtio-mmio 窗口映射给 pfs 并启动它。
+pub fn start_g12_phase() -> bool {
+    use crate::mm::pagetable;
+
+    let t = task::create_user_task(USER_PFS, "pfs");
+    for i in 0..4usize {
+        pagetable::map_user_page(
+            task::task_at(t).l0,
+            pagetable::USER_VIRTIO_BASE + i * 4096,
+            pagetable::VIRTIO_MMIO_BASE + i * 4096,
+            pagetable::PAGE_USER_DEVICE,
+        );
+    }
+    console::write_line("g12: pfs started");
+    true
+}
+
 /// G5 阶段：建端点、启动 memfs 和它的客户端。
 pub fn start_g5_phase() -> bool {
     use task::HandleKind;

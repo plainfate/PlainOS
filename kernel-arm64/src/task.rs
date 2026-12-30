@@ -827,6 +827,17 @@ fn finish() -> bool {
     if phase == 9 {
         console::write_line("g11 ok");
         PHASE.store(10, Ordering::Relaxed);
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        SWITCHES.store(0, Ordering::Relaxed);
+        if crate::start_g12_phase() {
+            return true;
+        }
+        console::write_line("g12 phase start FAILED");
+        console::exit_failure(1);
+    }
+    if phase == 10 {
+        console::write_line("g12 ok");
+        PHASE.store(11, Ordering::Relaxed);
     }
     console::exit_success();
 }

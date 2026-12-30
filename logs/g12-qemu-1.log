@@ -1,0 +1,235 @@
+hello world
+plainkernel: arm64 G4 (serial service, irq forwarding)
+boot exception level: 1
+frame allocator: initialized
+  total pages: 32768
+  reserved pages (kernel): 1469
+  free pages: 31299
+frame allocator: selftest ok
+trap vector: installed
+  sctlr_el1.M = 1
+paging: enabled (arm64, 4KiB, 4-level)
+trap: breakpoint ok
+trap: page fault caught
+page fault test: ok
+trap: page fault caught
+wx: text write blocked
+timer: frequency 62500000 Hz, interval 625000 ticks
+timer: ticks = 3
+timer: irq ok
+g1 ok
+task: created A (slot 0, entry 0x8000000000)
+task: created B (slot 1, entry 0x8000000000)
+tasks: created 2 user tasks
+tasks: switching to user mode
+user A: hello
+user B: hello
+user A: hello
+user A: hello
+user B: hello
+user B: hello
+user A: exit
+user B: exit
+context switches: 9
+all user tasks exited
+g2 ok
+task: created ipc-A (slot 0, entry 0x8000000000)
+task: created ipc-B (slot 1, entry 0x8000000000)
+ipc: endpoints created; ipc tasks started
+ipc B: got ping
+ipc B: replied pong
+ipc A: got pong
+ipc A: invalid handle ok
+ipc A: invalid length ok
+ipc A: timeout ok
+ipc B: got ep2 message
+ipc B: exit
+ipc A: peer closed ok
+ipc A: handle dup/close ok
+ipc A: bad pointer ok
+ipc A: permission denied ok
+ipc A: rights enlarge denied ok
+ipc A: double close ok
+ipc A: exit
+g3 context switches: 9
+all ipc tasks exited
+g3 ok
+task: created seriald (slot 0, entry 0x8000000000)
+task: created serial-client (slot 1, entry 0x8000000000)
+g4: seriald and client started
+seriald: up
+serial-client: wrote hi
+serial-client: wrote hi
+serial-client: got Z from uart irq
+seriald: exit
+serial-client: asked seriald to exit
+serial-client: seriald gone ok
+serial-client: exit
+g4 ok
+task: created memfs (slot 0, entry 0x8000000000)
+task: created memfs-client (slot 1, entry 0x8000000000)
+g5: memfs and client started
+memfs: up
+memfs-client: create+write ok
+memfs-client: read back ok
+memfs-client: overwrite ok
+memfs-client: list ok
+memfs-client: delete ok
+memfs-client: deleted file not found ok
+memfs-client: long name rejected ok
+memfs-client: big data rejected ok
+memfs: exit
+memfs-client: asked memfs to exit
+memfs-client: memfs gone ok
+memfs-client: exit
+g5 ok
+task: created notify-sender (slot 0, entry 0x8000000000)
+task: created notify-waiter (slot 1, entry 0x8000000000)
+task: created notify-bad (slot 2, entry 0x8000000000)
+g6: notify tasks started
+notify-bad: invalid handle signal ok
+notify-bad: invalid handle wait ok
+notify-bad: permission denied ok
+notify-waiter: got 3
+notify-bad: rights enlarge denied ok
+notify-sender: sent 3
+notify-bad: bad priority rejected ok
+notify-bad: bad policy rejected ok
+notify-waiter: timeout ok
+notify-waiter: exit
+notify-bad: default priority ok
+notify-bad: closed handle rejected ok
+notify-bad: exit
+notify ok
+task: created prio (slot 0, entry 0x8000000000)
+task: created prio (slot 1, entry 0x8000000000)
+task: created prio (slot 2, entry 0x8000000000)
+g6: priority policy started
+prio: 5
+prio: 3
+prio: 1
+g6 ok
+g7: starting secondary core
+core 1: up
+g7: core 1 ticks = 4
+g7 ok
+task: created netd (slot 0, entry 0x8000000000)
+g9: netd started
+netd: up
+netd: virtio-net device found
+netd: virtio-mmio version 1
+netd: mac 52:54:00:12:34:56
+netd: arp request sent
+netd: rx used idx at start=1
+netd: got arp reply
+netd: arp reply from 10.0.2.2
+netd: exit
+g9: netd exited
+task: created net-alive (slot 0, entry 0x8000000000)
+g9: net-alive started
+net-alive: running
+net-alive: running
+net-alive: running
+net-alive: exit
+g9 ok
+task: created Linux task linux-hello (slot 0, entry 0x2243a0, sp 0x3efffe80)
+g10: linux-hello started
+linux: syscall 96 a0=0x28ec98 a1=0x2 a2=0x30
+linux: syscall 73 a0=0x3efffd20 a1=0x3 a2=0x3efffce0
+linux: syscall 134 a0=0xd a1=0x3efffb20 a2=0x3efffb40
+linux: syscall 134 a0=0xb a1=0x0 a2=0x3efffc80
+linux: syscall 132 a0=0x0 a1=0x3efffc58 a2=0x8
+linux: syscall 135 a0=0x1 a1=0x3efffc80 a2=0x0
+linux: syscall 134 a0=0xb a1=0x3efffc60 a2=0x0
+linux: syscall 134 a0=0x7 a1=0x0 a2=0x3efffc80
+linux: syscall 214 a0=0x0 a1=0x28f7a0 a2=0x0
+linux: syscall 214 a0=0x30002000 a1=0x28f7a0 a2=0xffffffffd0000000
+linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 64 a0=0x1 a1=0x200240 a2=0x11
+hello from linux
+linux: syscall 215 a0=0x38000000 a1=0x1000 a2=0x0
+linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
+g10 ok
+task: created Linux task busybox (slot 0, entry 0x28069e5c, sp 0x3efffe00)
+g11: busybox started
+linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
+linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
+linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
+linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 226 a0=0x280bf000 a1=0x1000 a2=0x1
+linux: syscall 226 a0=0x200ec000 a1=0x4000 a2=0x1
+linux: syscall 174 a0=0x3effffda a1=0x2f a2=0x3effffd9
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 172 a0=0x3efffb80 a1=0x200f0000 a2=0x3efffb50
+linux: syscall 222 a0=0x0 a1=0x2000 a2=0x3
+linux: syscall 135 a0=0x1 a1=0x3efff820 a2=0x0
+linux: syscall 134 a0=0x11 a1=0x3efff800 a2=0x0
+linux: syscall 173 a0=0x38001290 a1=0x4 a2=0x4
+linux: syscall 160 a0=0x3efff9a0 a1=0x38001030 a2=0x200ef000
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 17 a0=0x3effeaf0 a1=0x1000 a2=0x200f0248
+linux: syscall 134 a0=0x2 a1=0x0 a2=0x3efffa30
+linux: syscall 134 a0=0x2 a1=0x3efffa10 a2=0x0
+linux: syscall 134 a0=0x3 a1=0x0 a2=0x3efffa30
+linux: syscall 134 a0=0x3 a1=0x3efffa10 a2=0x0
+linux: syscall 134 a0=0xf a1=0x0 a2=0x3efffa30
+linux: syscall 59 a0=0x3efff790 a1=0x0 a2=0x0
+linux: syscall 135 a0=0x0 a1=0x280a1bc0 a2=0x3efff6c0
+linux: syscall 135 a0=0x0 a1=0x280a1bc8 a2=0x3efff5f0
+linux: syscall 220 a0=0x11 a1=0x0 a2=0x0
+linux: syscall 96 a0=0x280c2e88 a1=0x280c2d28 a2=0x280c2000
+linux: syscall 135 a0=0x2 a1=0x3efff5f0 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff5f0 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff6c0 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff6c0 a2=0x0
+linux: syscall 57 a0=0x4 a1=0x0 a2=0x0
+linux: syscall 134 a0=0x3 a1=0x3efff5d0 a2=0x0
+linux: syscall 79 a0=0xffffffffffffff9c a1=0x380001a8 a2=0x3efff5c0
+linux: syscall 57 a0=0x3 a1=0x0 a2=0x0
+linux: syscall 135 a0=0x0 a1=0x280a1bc0 a2=0x3efff6c0
+linux: syscall 24 a0=0x4 a1=0x1 a2=0x0
+linux: syscall 135 a0=0x0 a1=0x280a1bc8 a2=0x3efff5f0
+linux: syscall 57 a0=0x4 a1=0x0 a2=0x0
+linux: syscall 220 a0=0x11 a1=0x0 a2=0x0
+linux: syscall 64 a0=0x1 a1=0x38000e40 a2=0x6
+linux: syscall 96 a0=0x280c2e88 a1=0x280c2d28 a2=0x280c2000
+linux: syscall 135 a0=0x2 a1=0x3efff5f0 a2=0x0
+linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff6c0 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff5f0 a2=0x0
+linux: syscall 57 a0=0x3 a1=0x0 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff6c0 a2=0x0
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff62c a2=0x0
+linux: syscall 134 a0=0x3 a1=0x3efff5d0 a2=0x0
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff62c a2=0x0
+linux: syscall 24 a0=0x3 a1=0x0 a2=0x0
+linux: syscall 57 a0=0x3 a1=0x0 a2=0x0
+linux: syscall 221 a0=0x38000248 a1=0x380001f8 a2=0x38000218
+linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
+linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
+linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
+linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 226 a0=0x280bf000 a1=0x1000 a2=0x1
+linux: syscall 226 a0=0x200ec000 a1=0x4000 a2=0x1
+linux: syscall 174 a0=0x3efffff5 a1=0x2f a2=0x3efffff4
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 63 a0=0x0 a1=0x38000020 a2=0x400
+linux: syscall 64 a0=0x1 a1=0x38000560 a2=0x6
+HELLO
+linux: syscall 63 a0=0x0 a1=0x38000020 a2=0x400
+linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff62c a2=0x1
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff62c a2=0x1
+linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
+g11 ok
+task: created pfs (slot 0, entry 0x8000000000)
+g12: pfs started
+pfs: up
+pfs: virtio-blk device found
+pfs: formatting disk
+pfs: formatted
+pfs: wrote hello.txt
+pfs: exit
+g12 ok
