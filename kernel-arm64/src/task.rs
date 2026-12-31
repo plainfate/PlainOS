@@ -898,15 +898,26 @@ fn finish() -> bool {
         PHASE.store(16, Ordering::Relaxed);
         CURRENT.store(usize::MAX, Ordering::Relaxed);
         SWITCHES.store(0, Ordering::Relaxed);
+        if crate::start_g20_phase() {
+            return true;
+        }
+        console::write_line("g20 phase start FAILED");
+        console::exit_failure(1);
+    }
+    if phase == 16 {
+        console::write_line("g20 ok");
+        PHASE.store(17, Ordering::Relaxed);
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        SWITCHES.store(0, Ordering::Relaxed);
         if crate::start_g18_phase() {
             return true;
         }
         console::write_line("g18 phase start FAILED");
         console::exit_failure(1);
     }
-    if phase == 16 {
+    if phase == 17 {
         console::write_line("g18 ok");
-        PHASE.store(17, Ordering::Relaxed);
+        PHASE.store(18, Ordering::Relaxed);
         CURRENT.store(usize::MAX, Ordering::Relaxed);
         SWITCHES.store(0, Ordering::Relaxed);
         if crate::start_g19_phase() {
@@ -915,9 +926,13 @@ fn finish() -> bool {
         console::write_line("g19 phase start FAILED");
         console::exit_failure(1);
     }
-    if phase == 17 {
+    if phase == 18 {
         console::write_line("g19 ok");
-        PHASE.store(18, Ordering::Relaxed);
+        PHASE.store(19, Ordering::Relaxed);
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        SWITCHES.store(0, Ordering::Relaxed);
+        // G21：把 ramfs 保存到持久化盘（没有持久化盘时什么都不做）
+        crate::persist::save();
     }
     console::exit_success();
 }

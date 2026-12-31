@@ -1,8 +1,10 @@
-宿主 HTTP 服务: 127.0.0.1:18080 (pid 1325)，内容 hello.txt
+宿主 HTTP 服务: 127.0.0.1:18080 (pid 1420)，内容 hello.txt
 hello from host http server
---- QEMU 启动（带 virtio-net user 网络）---
-QEMU 退出码: 0
---- G13 网络标记 ---
+--- 第一次启动（G1–G19：apk add zlib 走 https + 验签，退出前存盘）---
+QEMU 第 1 次退出码: 0
+--- 第二次启动（G20：同一持久化盘，看上次装的文件还在不在）---
+QEMU 第 2 次退出码: 0
+--- 第 1 次启动：G13–G19 标记 ---
   [OK] net: up, mac 
   [OK] g13: net-hello started
   [OK] net-hello: connecting to 10.0.2.2:18080
@@ -15,7 +17,6 @@ QEMU 退出码: 0
   [OK] g14: busybox wget started
   [OK] Connecting to 10.0.2.2:18080
   [OK] writing to stdout
-  [OK] hello from host http server
   [OK] g14 ok
   [OK] g15: busybox nslookup started
   [OK] Non-authoritative answer:
@@ -27,6 +28,9 @@ QEMU 退出码: 0
   [OK] g16 ok
   [OK] g17: apk --version started
   [OK] g17 ok
+  [OK] g20: persist check started
+  [OK] PERSIST-MISSING
+  [OK] g20 ok
   [OK] g18: apk add zlib started
   [OK] Installing musl (1.2.6-r5)
   [OK] Installing zlib (1.4-r0)
@@ -36,7 +40,15 @@ QEMU 退出码: 0
   [OK] https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/main
   [OK] libz.so.1.4
   [OK] g19 ok
---- 不回归：G1–G12 关键标记 ---
+  [OK] persist: saved 
+--- 第 2 次启动：持久化标记 ---
+  [OK] persist: loaded 
+  [OK] g20: persist check started
+  [OK] PERSIST-OK
+  [OK] g20 ok
+  [OK] g12 ok
+  [OK] g19 ok
+--- 不回归：G1–G12 关键标记（第 1 次启动）---
   [OK] hello world
   [OK] g2 ok
   [OK] g3 ok
@@ -51,21 +63,15 @@ QEMU 退出码: 0
   [OK] G11 管道输出 HELLO
 --- 反向检查 ---
   （反向检查完成）
---- 内核网络相关输出 ---
-net: up, mac 52:54:00:12:34:56
-g13: net-hello started
-net-hello: connecting to 10.0.2.2:18080
-net-hello: connected
-net-hello: request sent
-net-hello: got: HTTP/1.0 200 OK
-net-hello: got: Server: SimpleHTTP/0.6 Python/3.14.5
-net-hello: got: Date: Thu, 31 Dec 2026 13:18:32 GMT
-net-hello: got: Content-type: text/plain
-net-hello: got: Content-Length: 28
-net-hello: got: Last-Modified: Thu, 31 Dec 2026 13:18:23 GMT
-net-hello: got: 
-net-hello: got: hello from host http server
-net-hello: done, 214 bytes
-net-hello: ok
-g13 ok
+--- 持久化相关输出 ---
+persist: no saved state (fresh ramfs)
+g20: persist check started
+PERSIST-MISSING
+g20 ok
+persist: saved 30 entries, 856064 bytes
+persist: loaded 30 entries
+g20: persist check started
+PERSIST-OK
+g20 ok
+persist: saved 29 entries, 856064 bytes
 G13 验收：通过

@@ -15,6 +15,7 @@
 
 extern crate alloc;
 
+mod blk;
 mod console;
 mod elf;
 mod fs;
@@ -25,6 +26,7 @@ mod linux;
 mod mm;
 mod net;
 mod notify;
+mod persist;
 mod ramfs;
 mod smp;
 mod syscall;
@@ -249,6 +251,24 @@ pub fn start_g18_phase() -> bool {
     true
 }
 
+/// G20 阶段（持久化检查）：在 apk 之前先列 /usr/lib —— 第二次启动时这里应该
+/// 已经有上次 apk 装好的 libz（证明 ramfs 从磁盘恢复）。
+pub fn start_g20_phase() -> bool {
+    let _t = task::create_linux_task(
+        USER_BUSYBOX_DYN,
+        "persist-check",
+        &[
+            b"busybox",
+            b"sh",
+            b"-c",
+            b"ls /usr/lib; if [ -e /usr/lib/libz.so.1.4 ]; then echo PERSIST-OK; else echo PERSIST-MISSING; fi",
+        ],
+        G11_ENVP,
+    );
+    console::write_line("g20: persist check started");
+    true
+}
+
 /// G19 阶段：验证 apk 装好的文件真的在 —— 列 /usr/lib、看数据库里有没有 zlib。
 pub fn start_g19_phase() -> bool {
     let _t = task::create_linux_task(
@@ -276,6 +296,12 @@ static CA_BUNDLE: &[u8] = include_bytes!("../../vendor/ca-certificates.crt");
 /// G11：注册内嵌只读文件表（给动态链接器/程序用）。
 fn init_g11_fs() {
     crate::ramfs::init();
+    // G21：如果存在持久化盘（第二块 virtio-blk），尝试把上次保存的 ramfs 读回来
+    if crate::blk::init() {
+        if !crate::persist::load() {
+            console::write_line("persist: no saved state (fresh ramfs)");
+        }
+    }
     fs::init(&[
         fs::FileEntry { path: "/lib/ld-musl-aarch64.so.1", data: LD_MUSL },
         fs::FileEntry { path: "/lib/libc.musl-aarch64.so.1", data: LD_MUSL },

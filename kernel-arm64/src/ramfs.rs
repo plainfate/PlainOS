@@ -113,10 +113,20 @@ fn free_chain(mut c: u16) {
 
 /// 初始化：清空表并建好常用目录。
 pub fn init() {
+    reset();
+    ensure_defaults();
+}
+
+/// G21：清空所有条目与数据块（持久化加载前用）。
+pub fn reset() {
     for e in entries().iter_mut() {
         *e = EMPTY;
     }
     *state() = (NIL, 0);
+}
+
+/// G21：补齐默认目录与 apk 数据库文件（幂等）。
+pub fn ensure_defaults() {
     for d in [
         "/", "/bin", "/dev", "/etc", "/lib", "/proc", "/tmp", "/usr", "/var",
         "/etc/apk", "/etc/apk/keys", "/lib/apk", "/lib/apk/db", "/var/cache", "/var/cache/apk",
@@ -132,7 +142,33 @@ pub fn init() {
         }
     }
     if let Some(i) = create(b"/etc/apk/arch", 0o644) {
-        write(i, 0, b"aarch64\n");
+        if stat(i).map(|s| s.1).unwrap_or(0) == 0 {
+            write(i, 0, b"aarch64\n");
+        }
+    }
+}
+
+/// G21：条目总数（给持久化遍历用）。
+pub fn count() -> usize {
+    entries().iter().filter(|e| e.kind != Kind::None).count()
+}
+
+/// G21：第 i 个条目（按表顺序）的信息：类型、路径、权限、大小。
+pub fn entry_info(i: usize) -> Option<(Kind, &'static [u8], u16, u32)> {
+    let e = &entries()[i];
+    if e.kind == Kind::None {
+        return None;
+    }
+    Some((e.kind, &e.path[..e.plen as usize], e.mode, e.size))
+}
+
+/// G21：第 i 个条目的符号链接目标（非符号链接返回空）。
+pub fn entry_target(i: usize) -> &'static [u8] {
+    let e = &entries()[i];
+    if e.kind == Kind::Symlink {
+        &e.target[..e.tlen as usize]
+    } else {
+        &[]
     }
 }
 

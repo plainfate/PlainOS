@@ -3,8 +3,8 @@ plainkernel: arm64 G4 (serial service, irq forwarding)
 boot exception level: 1
 frame allocator: initialized
   total pages: 32768
-  reserved pages (kernel): 5450
-  free pages: 27318
+  reserved pages (kernel): 5459
+  free pages: 27309
 frame allocator: selftest ok
 trap vector: installed
   sctlr_el1.M = 1
@@ -15,7 +15,7 @@ page fault test: ok
 trap: page fault caught
 wx: text write blocked
 timer: frequency 62500000 Hz, interval 625000 ticks
-timer: ticks = 4
+timer: ticks = 3
 timer: irq ok
 g1 ok
 task: created A (slot 0, entry 0x8000000000)
@@ -37,9 +37,9 @@ task: created ipc-A (slot 0, entry 0x8000000000)
 task: created ipc-B (slot 1, entry 0x8000000000)
 ipc: endpoints created; ipc tasks started
 ipc B: got ping
+ipc B: replied pong
 ipc A: got pong
 ipc A: invalid handle ok
-ipc B: replied pong
 ipc A: invalid length ok
 ipc A: timeout ok
 ipc B: got ep2 message
@@ -51,7 +51,7 @@ ipc A: permission denied ok
 ipc A: rights enlarge denied ok
 ipc A: double close ok
 ipc A: exit
-g3 context switches: 11
+g3 context switches: 9
 all ipc tasks exited
 g3 ok
 task: created seriald (slot 0, entry 0x8000000000)
@@ -111,7 +111,7 @@ prio: 1
 g6 ok
 g7: starting secondary core
 core 1: up
-g7: core 1 ticks = 4
+g7: core 1 ticks = 3
 g7 ok
 task: created netd (slot 0, entry 0x8000000000)
 g9: netd started
@@ -151,6 +151,7 @@ hello from linux
 linux: syscall 215 a0=0x38000000 a1=0x1000 a2=0x0
 linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
 g10 ok
+persist: no saved state (fresh ramfs)
 task: created Linux task busybox (slot 0, entry 0x28069e5c, sp 0x3efffe00)
 g11: busybox started
 linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
@@ -265,13 +266,13 @@ net-hello: got: HTTP/1.0 200 OK
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x35
 net-hello: got: Server: SimpleHTTP/0.6 Python/3.14.5
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x34
-net-hello: got: Date: Thu, 31 Dec 2026 13:18:32 GMT
+net-hello: got: Date: Thu, 31 Dec 2026 13:24:58 GMT
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x29
 net-hello: got: Content-type: text/plain
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x23
 net-hello: got: Content-Length: 28
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x3d
-net-hello: got: Last-Modified: Thu, 31 Dec 2026 13:18:23 GMT
+net-hello: got: Last-Modified: Thu, 31 Dec 2026 13:24:48 GMT
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x11
 net-hello: got: 
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x2c
@@ -595,6 +596,67 @@ linux: syscall 215 a0=0x38012000 a1=0x1000 a2=0x0
 linux: syscall 215 a0=0x3803a000 a1=0x4000 a2=0x0
 linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
 g17 ok
+task: created Linux task persist-check (slot 0, entry 0x28069e5c, sp 0x3efffdc0)
+g20: persist check started
+linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
+linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
+linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
+linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 226 a0=0x280bf000 a1=0x1000 a2=0x1
+linux: syscall 226 a0=0x200ec000 a1=0x4000 a2=0x1
+linux: syscall 174 a0=0x3effff91 a1=0x2f a2=0x3effff90
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 172 a0=0x3efffb40 a1=0x200f0000 a2=0x3efffb10
+linux: syscall 222 a0=0x0 a1=0x2000 a2=0x3
+linux: syscall 135 a0=0x1 a1=0x3efff7e0 a2=0x0
+linux: syscall 134 a0=0x11 a1=0x3efff7c0 a2=0x0
+linux: syscall 173 a0=0x38001290 a1=0x4 a2=0x4
+linux: syscall 160 a0=0x3efff960 a1=0x38001030 a2=0x200ef000
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 17 a0=0x3effeab0 a1=0x1000 a2=0x200f0248
+linux: syscall 134 a0=0x2 a1=0x0 a2=0x3efff9f0
+linux: syscall 134 a0=0x2 a1=0x3efff9d0 a2=0x0
+linux: syscall 134 a0=0x3 a1=0x0 a2=0x3efff9f0
+linux: syscall 134 a0=0x3 a1=0x3efff9d0 a2=0x0
+linux: syscall 134 a0=0xf a1=0x0 a2=0x3efff9f0
+linux: syscall 79 a0=0xffffffffffffff9c a1=0x38000470 a2=0x3efff350
+linux: syscall 135 a0=0x0 a1=0x280a1bc0 a2=0x3efff450
+linux: syscall 135 a0=0x0 a1=0x280a1bc8 a2=0x3efff380
+linux: syscall 220 a0=0x11 a1=0x0 a2=0x0
+linux: syscall 96 a0=0x280c2e88 a1=0x280c2d28 a2=0x280c2000
+linux: syscall 135 a0=0x2 a1=0x3efff380 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff380 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff450 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff450 a2=0x0
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff3bc a2=0x0
+linux: syscall 134 a0=0x3 a1=0x3efff360 a2=0x0
+linux: syscall 221 a0=0x380004a0 a1=0x38000458 a2=0x38000470
+linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
+linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
+linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
+linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 226 a0=0x280bf000 a1=0x1000 a2=0x1
+linux: syscall 226 a0=0x200ec000 a1=0x4000 a2=0x1
+linux: syscall 174 a0=0x3efffff4 a1=0x2f a2=0x3efffff3
+linux: syscall 113 a0=0x0 a1=0x3efffcf0 a2=0x3efffcf0
+linux: syscall 29 a0=0x0 a1=0x5413 a2=0x3efffc90
+linux: syscall 29 a0=0x1 a1=0x5413 a2=0x3efffcf8
+linux: syscall 79 a0=0xffffffffffffff9c a1=0x3efffff7 a2=0x3efffbb0
+linux: syscall 56 a0=0xffffffffffffff9c a1=0x3efffff7 a2=0xa4000
+linux: syscall 25 a0=0x3 a1=0x2 a2=0x1
+linux: syscall 222 a0=0x0 a1=0x2000 a2=0x3
+linux: syscall 61 a0=0x3 a1=0x38000038 a2=0x800
+linux: syscall 57 a0=0x3 a1=0x0 a2=0x0
+linux: syscall 215 a0=0x38000000 a1=0x2000 a2=0x0
+linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff3bc a2=0x1
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff3bc a2=0x1
+linux: syscall 79 a0=0xffffffffffffff9c a1=0x38000448 a2=0x3efff000
+linux: syscall 64 a0=0x1 a1=0x38004120 a2=0x10
+PERSIST-MISSING
+linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
+g20 ok
 task: created Linux task apk (slot 0, entry 0x20002ce8, sp 0x3efffe10)
 g18: apk add zlib started
 linux: syscall 96 a0=0x204eeae0 a1=0x1 a2=0x81fff81f807fffff
@@ -3624,3 +3686,4 @@ linux: syscall 57 a0=0x3 a1=0x0 a2=0x0
 linux: syscall 215 a0=0x38000000 a1=0x1000 a2=0x0
 linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
 g19 ok
+persist: saved 30 entries, 856064 bytes
