@@ -1,0 +1,47 @@
+宿主 HTTP 服务: 127.0.0.1:18080 (pid 1323)，内容 hello.txt
+hello from host http server
+--- QEMU 启动（带 virtio-net user 网络）---
+QEMU 退出码: 0
+--- G13 网络标记 ---
+  [OK] net: up, mac 
+  [OK] g13: net-hello started
+  [OK] net-hello: connecting to 10.0.2.2:18080
+  [OK] net-hello: connected
+  [OK] net-hello: request sent
+  [OK] hello from host http server
+  [OK] net-hello: done
+  [OK] net-hello: ok
+  [OK] g13 ok
+--- 不回归：G1–G12 关键标记 ---
+  [OK] hello world
+  [OK] g2 ok
+  [OK] g3 ok
+  [OK] g4 ok
+  [OK] g5 ok
+  [OK] g6 ok
+  [OK] g7 ok
+  [OK] g9 ok
+  [OK] g10 ok
+  [OK] g11 ok
+  [OK] g12 ok
+  [OK] G11 管道输出 HELLO
+--- 反向检查 ---
+  （反向检查完成）
+--- 内核网络相关输出 ---
+net: up, mac 52:54:00:12:34:56
+g13: net-hello started
+net-hello: connecting to 10.0.2.2:18080
+net-hello: connected
+net-hello: request sent
+net-hello: got: HTTP/1.0 200 OK
+net-hello: got: Server: SimpleHTTP/0.6 Python/3.14.5
+net-hello: got: Date: Thu, 31 Dec 2026 11:32:00 GMT
+net-hello: got: Content-type: text/plain
+net-hello: got: Content-Length: 28
+net-hello: got: Last-Modified: Thu, 31 Dec 2026 11:31:50 GMT
+net-hello: got: 
+net-hello: got: hello from host http server
+net-hello: done, 214 bytes
+net-hello: ok
+g13 ok
+G13 验收：通过

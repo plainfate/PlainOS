@@ -11,3 +11,5 @@ path = "src/main.rs"
 
 [dependencies]
 plainmm = { path = "../plainmm" }
+# G11：TCP/IP 协议栈（内核内 socket 用）
+smoltcp = { version = "0.13", default-features = false, features = ["medium-ethernet", "proto-ipv4", "proto-dns", "socket-udp", "socket-tcp", "socket-dns", "alloc"] }

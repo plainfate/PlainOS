@@ -1,0 +1,9 @@
+[package]
+name = "net-hello"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "net-hello"
+path = "src/main.rs"

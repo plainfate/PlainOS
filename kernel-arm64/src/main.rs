@@ -13,13 +13,17 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 mod console;
 mod elf;
 mod fs;
 mod gic;
+mod heap;
 mod ipc;
 mod linux;
 mod mm;
+mod net;
 mod notify;
 mod smp;
 mod syscall;
@@ -352,6 +356,27 @@ pub fn start_g12_phase() -> bool {
         );
     }
     console::write_line("g12: pfs started");
+    true
+}
+
+/// G13（G11 收尾）：Linux 网络测试程序（aarch64 musl 静态，strip 过）。
+static USER_NET_HELLO: &[u8] =
+    include_bytes!("../../target/aarch64-unknown-linux-musl/release/net-hello.stripped");
+
+/// G13 阶段：初始化内核网络（virtio-net + smoltcp），启动 Linux 网络测试程序。
+pub fn start_g13_phase() -> bool {
+    crate::heap::init();
+    if !crate::net::init() {
+        console::write_line("g13: net init failed");
+        return false;
+    }
+    let _t = task::create_linux_task(
+        USER_NET_HELLO,
+        "net-hello",
+        &[b"net-hello"],
+        G11_ENVP,
+    );
+    console::write_line("g13: net-hello started");
     true
 }
 

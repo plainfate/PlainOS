@@ -25,6 +25,16 @@ const ENOTTY: i64 = -25;
 const ENOENT: i64 = -2;
 const EPERM: i64 = -1;
 const EFAULT: i64 = -14;
+const EAGAIN: i64 = -11;
+const EAFNOSUPPORT: i64 = -97;
+const EOPNOTSUPP: i64 = -95;
+const ENOTSOCK: i64 = -88;
+const ENOTCONN: i64 = -107;
+const EISCONN: i64 = -106;
+const EINPROGRESS: i64 = -115;
+const ECONNRESET: i64 = -104;
+const ENFILE: i64 = -23;
+const ENETUNREACH: i64 = -101;
 
 /// 已报告过“未实现”的调用号位图（最多 1024 个）。
 static REPORTED: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
@@ -135,7 +145,12 @@ fn dir_index(path: &[u8]) -> Option<usize> {
 }
 
 fn is_dir_fd(fi: u8) -> bool {
-    fi >= 0x80
+    fi >= 0x80 && fi < 0xC0
+}
+
+/// G11：socket fd 的 fd_file 编码是 0xC0..0xC7（见 net.rs）；0xFF 是“空 fd”，不算。
+fn is_sock_fd(fi: u8) -> bool {
+    fi >= crate::net::SOCK_FD_BASE && fi < crate::net::SOCK_FD_BASE + 8
 }
 
 /// 写一个 linux_dirent64（d_ino、d_off、d_reclen、d_type、名字、NUL，8 字节对齐）。
@@ -149,6 +164,106 @@ fn write_dirent(l0: usize, buf: usize, ino: u64, off: i64, dtype: u8, name: &[u8
     rec[19..19 + name.len()].copy_from_slice(name);
     write_user(l0, buf, &rec[..reclen]);
     reclen
+}
+
+/// G11：socket 写（把用户缓冲分块拷进内核，再交给 net::tcp_send）。
+fn sock_write(fi: u8, l0: usize, buf: usize, len: usize) -> i64 {
+    if len > 65536 || !check_buf(l0, buf, len) {
+        return EFAULT;
+    }
+    let mut off = 0usize;
+    let mut total = 0usize;
+    while off < len {
+        let n = core::cmp::min(len - off, 1024);
+        let mut tmp = [0u8; 1024];
+        if !copy_from_user(l0, buf + off, &mut tmp[..n]) {
+            return if total > 0 { total as i64 } else { EFAULT };
+        }
+        let r = crate::net::tcp_send(fi, &tmp[..n]);
+        if r < 0 {
+            return if total > 0 { total as i64 } else { r };
+        }
+        if r == 0 {
+            break;
+        }
+        total += r as usize;
+        off += r as usize;
+    }
+    total as i64
+}
+
+/// G11：socket 读（从 net::tcp_recv 拿到数据，再写进用户缓冲）。
+fn sock_read(fi: u8, l0: usize, buf: usize, len: usize) -> i64 {
+    if len == 0 {
+        return 0;
+    }
+    if !check_buf_writable(l0, buf, len) {
+        return EFAULT;
+    }
+    let n = core::cmp::min(len, 1024);
+    let mut tmp = [0u8; 1024];
+    let r = crate::net::tcp_recv(fi, &mut tmp[..n]);
+    if r > 0 {
+        write_user(l0, buf, &tmp[..r as usize]);
+    }
+    r
+}
+
+/// G11：读用户给的 sockaddr_in（16 字节：family u16、port BE、addr 4 字节、8 字节零）。
+fn read_sockaddr_in(l0: usize, ptr: usize, len: usize) -> Option<([u8; 4], u16)> {
+    if ptr == 0 || len < 8 || !check_buf(l0, ptr, 8) {
+        return None;
+    }
+    let mut raw = [0u8; 8];
+    if !copy_from_user(l0, ptr, &mut raw) {
+        return None;
+    }
+    let family = u16::from_le_bytes([raw[0], raw[1]]);
+    if family != 2 {
+        return None; // 只支持 AF_INET
+    }
+    let port = u16::from_be_bytes([raw[2], raw[3]]);
+    Some(([raw[4], raw[5], raw[6], raw[7]], port))
+}
+
+/// G11：一个 pollfd 现在是否就绪。返回 revents 位（POLLIN=1、POLLOUT=4、POLLHUP=0x10）。
+fn pollfd_ready(cur: usize, fd: i64) -> u16 {
+    let t = task::task_at(cur);
+    let fi = if fd >= 0 && fd < 16 {
+        t.fd_file[fd as usize]
+    } else {
+        0xFF
+    };
+    if is_sock_fd(fi) {
+        let mut rev = 0u16;
+        if crate::net::tcp_readable(fi) {
+            rev |= 1;
+        }
+        if crate::net::tcp_writable(fi) {
+            rev |= 4;
+        }
+        rev
+    } else if is_pipe_fd(fi) {
+        let pid = ((fi - PIPE_FD_BASE) >> 1) as usize;
+        let p = &pipes()[pid];
+        if (fi & 1) == 1 {
+            if p.readers == 0 {
+                0x10
+            } else if p.len < PIPE_BUF_SIZE {
+                4
+            } else {
+                0
+            }
+        } else if p.len > 0 {
+            1
+        } else if p.writers == 0 {
+            0x10
+        } else {
+            0
+        }
+    } else {
+        0
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -309,6 +424,14 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             let fd = frame.regs[0] as i64;
             let buf = frame.regs[1] as usize;
             let len = frame.regs[2] as usize;
+            let fi0 = if fd >= 0 && fd < 16 {
+                task::task_at(cur).fd_file[fd as usize]
+            } else {
+                0xFF
+            };
+            if is_sock_fd(fi0) {
+                sock_write(fi0, l0, buf, len)
+            } else {
             let is_pipe_w = fd >= 0 && fd < 16 && {
                 let fi = task::task_at(cur).fd_file[fd as usize];
                 is_pipe_fd(fi) && (fi & 1) == 1
@@ -346,6 +469,7 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                 }
                 if ok { len as i64 } else { EFAULT }
             }
+            }
         }
         63 => {
             // read(fd, buf, len)
@@ -353,7 +477,9 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             let buf = frame.regs[1] as usize;
             let len = frame.regs[2] as usize;
             let pipe_fi = if fd >= 0 && fd < 16 { task::task_at(cur).fd_file[fd as usize] } else { 0xFF };
-            if is_pipe_fd(pipe_fi) && (pipe_fi & 1) == 0 {
+            if is_sock_fd(pipe_fi) {
+                sock_read(pipe_fi, l0, buf, len)
+            } else if is_pipe_fd(pipe_fi) && (pipe_fi & 1) == 0 {
                 // 管道读端
                 if !check_buf_writable(l0, buf, len) {
                     EFAULT
@@ -557,6 +683,8 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                     } else {
                         p.readers = p.readers.saturating_sub(1);
                     }
+                } else if is_sock_fd(fi) {
+                    crate::net::sock_free(fi);
                 }
                 t.fd_file[fd as usize] = 0xFF;
                 t.fd_pos[fd as usize] = 0;
@@ -675,18 +803,230 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             }
         }
         29 => ENOTTY, // ioctl
-        73 => {
-            // ppoll(fds, nfds, timeout, sigmask, sigsetsize)：只做“立刻返回 0”的版本
-            // （Rust 启动时用它检查标准 fd 是否有效；revents 保持 0 = 没有 POLLNVAL）
-            let fds = frame.regs[0] as usize;
-            let nfds = frame.regs[1] as usize;
-            if nfds > 0 && nfds < 64 && check_buf_writable(l0, fds, nfds * 8) {
-                for i in 0..nfds {
-                    // revents 是 pollfd 的第 6、7 字节
-                    write_user(l0, fds + i * 8 + 6, &[0u8, 0u8]);
+        198 => {
+            // socket(domain, type, protocol)：目前只支持 AF_INET + SOCK_STREAM
+            let domain = frame.regs[0] as i64;
+            let stype = frame.regs[1] as i64;
+            if domain != 2 {
+                EAFNOSUPPORT
+            } else if stype & 0xf != 1 {
+                EOPNOTSUPP
+            } else {
+                match crate::net::sock_alloc(1) {
+                    Some(fi) => {
+                        let t = task::task_at(cur);
+                        let mut fd = -1i64;
+                        for i in 3..16usize {
+                            if t.fd_file[i] == 0xFF {
+                                fd = i as i64;
+                                break;
+                            }
+                        }
+                        if fd < 0 {
+                            crate::net::sock_free(fi);
+                            ENFILE
+                        } else {
+                            t.fd_file[fd as usize] = fi;
+                            t.fd_pos[fd as usize] = 0;
+                            fd
+                        }
+                    }
+                    None => ENOMEM,
                 }
             }
-            0
+        }
+        203 => {
+            // connect(fd, addr, addrlen)
+            let fd = frame.regs[0] as i64;
+            let addr = frame.regs[1] as usize;
+            let alen = frame.regs[2] as usize;
+            let fi = if fd >= 3 && fd < 16 {
+                task::task_at(cur).fd_file[fd as usize]
+            } else {
+                0xFF
+            };
+            if !is_sock_fd(fi) {
+                ENOTSOCK
+            } else {
+                match read_sockaddr_in(l0, addr, alen) {
+                    Some((ip, port)) => crate::net::tcp_connect(fi, ip, port),
+                    None => EINVAL,
+                }
+            }
+        }
+        206 => {
+            // sendto(fd, buf, len, flags, dest, destlen)
+            let fd = frame.regs[0] as i64;
+            let buf = frame.regs[1] as usize;
+            let len = frame.regs[2] as usize;
+            let fi = if fd >= 3 && fd < 16 {
+                task::task_at(cur).fd_file[fd as usize]
+            } else {
+                0xFF
+            };
+            if !is_sock_fd(fi) {
+                ENOTSOCK
+            } else {
+                sock_write(fi, l0, buf, len)
+            }
+        }
+        207 => {
+            // recvfrom(fd, buf, len, flags, src, srclen)
+            let fd = frame.regs[0] as i64;
+            let buf = frame.regs[1] as usize;
+            let len = frame.regs[2] as usize;
+            let fi = if fd >= 3 && fd < 16 {
+                task::task_at(cur).fd_file[fd as usize]
+            } else {
+                0xFF
+            };
+            if !is_sock_fd(fi) {
+                ENOTSOCK
+            } else {
+                sock_read(fi, l0, buf, len)
+            }
+        }
+        208 | 209 => {
+            // setsockopt / getsockopt：接受并忽略（TCP_NODELAY、SO_ERROR 等都当成功）
+            let fd = frame.regs[0] as i64;
+            let fi = if fd >= 3 && fd < 16 {
+                task::task_at(cur).fd_file[fd as usize]
+            } else {
+                0xFF
+            };
+            if !is_sock_fd(fi) {
+                ENOTSOCK
+            } else {
+                0
+            }
+        }
+        210 => {
+            // shutdown(fd, how)：标记成功，真正的关闭由 close 做
+            let fd = frame.regs[0] as i64;
+            let fi = if fd >= 3 && fd < 16 {
+                task::task_at(cur).fd_file[fd as usize]
+            } else {
+                0xFF
+            };
+            if !is_sock_fd(fi) {
+                ENOTSOCK
+            } else {
+                0
+            }
+        }
+        204 | 205 => {
+            // getsockname / getpeername：写一个 AF_INET 的 sockaddr_in（地址填本机/对端）
+            let fd = frame.regs[0] as i64;
+            let buf = frame.regs[1] as usize;
+            let lenp = frame.regs[2] as usize;
+            let fi = if fd >= 3 && fd < 16 {
+                task::task_at(cur).fd_file[fd as usize]
+            } else {
+                0xFF
+            };
+            if !is_sock_fd(fi) {
+                ENOTSOCK
+            } else if !check_buf_writable(l0, buf, 16) || !check_buf_writable(l0, lenp, 4) {
+                EFAULT
+            } else {
+                let mut sa = [0u8; 16];
+                sa[0] = 2; // AF_INET
+                // 端口和地址：本机 10.0.2.15，对端未知时填 0
+                if nr == 204 {
+                    sa[4] = 10;
+                    sa[5] = 0;
+                    sa[6] = 2;
+                    sa[7] = 15;
+                }
+                write_user(l0, buf, &sa);
+                write_user(l0, lenp, &16u32.to_le_bytes());
+                0
+            }
+        }
+        200 => {
+            // bind：客户端用不到，成功返回
+            let fd = frame.regs[0] as i64;
+            let fi = if fd >= 3 && fd < 16 {
+                task::task_at(cur).fd_file[fd as usize]
+            } else {
+                0xFF
+            };
+            if !is_sock_fd(fi) {
+                ENOTSOCK
+            } else {
+                0
+            }
+        }
+        201 | 202 | 242 | 199 => {
+            // listen / accept / accept4 / socketpair：暂不支持
+            EOPNOTSUPP
+        }
+        211 | 212 => {
+            // sendmsg / recvmsg：暂不支持（wget 用不到）
+            EOPNOTSUPP
+        }
+        73 => {
+            // ppoll(fds, nfds, timeout, sigmask, sigsetsize)：真正等待 socket/管道就绪。
+            // 非 socket/管道 fd 的 revents 保持 0（兼容 Rust 启动时的“检查 fd 是否有效”）。
+            let fds = frame.regs[0] as usize;
+            let nfds = frame.regs[1] as usize;
+            let tsp = frame.regs[2] as usize;
+            if nfds > 64 || !check_buf_writable(l0, fds, nfds * 8) {
+                EFAULT
+            } else {
+                // 超时：默认 30 秒；timespec 为 { i64 tv_sec, i64 tv_nsec }
+                let mut timeout_ms: u64 = 30_000;
+                if tsp != 0 && check_buf(l0, tsp, 16) {
+                    let mut raw = [0u8; 16];
+                    if copy_from_user(l0, tsp, &mut raw) {
+                        let sec = i64::from_le_bytes([
+                            raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+                        ]);
+                        let nsec = i64::from_le_bytes([
+                            raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15],
+                        ]);
+                        if sec >= 0 {
+                            timeout_ms = (sec as u64) * 1000 + (nsec.max(0) as u64) / 1_000_000;
+                        }
+                    }
+                }
+                let deadline = crate::net::now_ms() + timeout_ms;
+                loop {
+                    crate::net::poll();
+                    let mut ready = 0i64;
+                    for i in 0..nfds {
+                        let mut raw = [0u8; 8];
+                        if !copy_from_user(l0, fds + i * 8, &mut raw) {
+                            break;
+                        }
+                        let fd = i32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as i64;
+                        let rev = pollfd_ready(cur, fd);
+                        write_user(l0, fds + i * 8 + 6, &rev.to_le_bytes());
+                        if rev != 0 {
+                            ready += 1;
+                        }
+                    }
+                    if ready > 0 {
+                        break;
+                    }
+                    if crate::net::now_ms() > deadline {
+                        break;
+                    }
+                    core::hint::spin_loop();
+                }
+                // 返回就绪的个数（重新统计一次 revents）
+                let mut cnt = 0i64;
+                for i in 0..nfds {
+                    let mut raw = [0u8; 8];
+                    if copy_from_user(l0, fds + i * 8, &mut raw) {
+                        let rev = u16::from_le_bytes([raw[6], raw[7]]);
+                        if rev != 0 {
+                            cnt += 1;
+                        }
+                    }
+                }
+                cnt
+            }
         }
         80 => {
             // fstat(fd, statbuf)
@@ -700,6 +1040,9 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                     let fi = task::task_at(cur).fd_file[fd as usize];
                     if is_dir_fd(fi) {
                         write_stat(l0, buf, 0o040755, 0);
+                        0
+                    } else if is_sock_fd(fi) {
+                        write_stat(l0, buf, 0o140777, 0);
                         0
                     } else if fi != 0xFF {
                         if let Some(f) = fs::by_index(fi as usize) {
