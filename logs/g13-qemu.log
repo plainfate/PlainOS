@@ -3,8 +3,8 @@ plainkernel: arm64 G4 (serial service, irq forwarding)
 boot exception level: 1
 frame allocator: initialized
   total pages: 32768
-  reserved pages (kernel): 2105
-  free pages: 30663
+  reserved pages (kernel): 4165
+  free pages: 28603
 frame allocator: selftest ok
 trap vector: installed
   sctlr_el1.M = 1
@@ -23,14 +23,14 @@ task: created B (slot 1, entry 0x8000000000)
 tasks: created 2 user tasks
 tasks: switching to user mode
 user A: hello
-user A: hello
+user B: hello
 user A: hello
 user B: hello
+user A: hello
 user B: hello
 user A: exit
-user B: hello
 user B: exit
-context switches: 9
+context switches: 15
 all user tasks exited
 g2 ok
 task: created ipc-A (slot 0, entry 0x8000000000)
@@ -265,13 +265,13 @@ net-hello: got: HTTP/1.0 200 OK
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x35
 net-hello: got: Server: SimpleHTTP/0.6 Python/3.14.5
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x34
-net-hello: got: Date: Thu, 31 Dec 2026 11:34:56 GMT
+net-hello: got: Date: Thu, 31 Dec 2026 11:44:45 GMT
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x29
 net-hello: got: Content-type: text/plain
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x23
 net-hello: got: Content-Length: 28
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x3d
-net-hello: got: Last-Modified: Thu, 31 Dec 2026 11:34:45 GMT
+net-hello: got: Last-Modified: Thu, 31 Dec 2026 11:44:34 GMT
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x11
 net-hello: got: 
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x2c
@@ -347,3 +347,148 @@ linux: syscall 215 a0=0x38011000 a1=0x1000 a2=0x0
 linux: syscall 57 a0=0x1 a1=0x0 a2=0x0
 linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
 g14 ok
+task: created Linux task nslookup (slot 0, entry 0x28069e5c, sp 0x3efffe00)
+g15: busybox nslookup started
+linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
+linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
+linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
+linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 226 a0=0x280bf000 a1=0x1000 a2=0x1
+linux: syscall 226 a0=0x200ec000 a1=0x4000 a2=0x1
+linux: syscall 174 a0=0x3effffd2 a1=0x2f a2=0x3effffd1
+linux: syscall 56 a0=0xffffffffffffff9c a1=0x200b62db a2=0x20000
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 63 a0=0x3 a1=0x38000110 a2=0x400
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 63 a0=0x3 a1=0x38000110 a2=0x400
+linux: syscall 57 a0=0x3 a1=0x0 a2=0x10
+linux: syscall 215 a0=0x38000000 a1=0x1000 a2=0x0
+linux: syscall 160 a0=0x3efff820 a1=0x0 a2=0x280c2d4c
+linux: syscall 222 a0=0x0 a1=0x2000 a2=0x3
+linux: syscall 113 a0=0x0 a1=0x3efffaa8 a2=0x3efffaa8
+linux: syscall 113 a0=0x0 a1=0x3efffaa8 a2=0x3efffaa8
+linux: syscall 113 a0=0x0 a1=0x3efffc00 a2=0x3efffc00
+linux: syscall 198 a0=0x2 a1=0x2 a2=0x0
+linux: syscall 200 a0=0x3 a1=0x38001064 a2=0x10
+linux: syscall 203 a0=0x3 a1=0x38001044 a2=0x10
+linux: syscall 25 a0=0x3 a1=0x3 a2=0x10
+linux: syscall 25 a0=0x3 a1=0x4 a2=0x20800
+linux: syscall 113 a0=0x1 a1=0x3efff938 a2=0x3efff938
+linux: syscall 64 a0=0x3 a1=0x3800204c a2=0x2e
+linux: syscall 64 a0=0x3 a1=0x3800224c a2=0x2e
+linux: syscall 73 a0=0x3efff9a0 a1=0x1 a2=0x3efff950
+linux: syscall 63 a0=0x3 a1=0x3efff9a8 a2=0x200
+linux: syscall 29 a0=0x1 a1=0x5413 a2=0x3efff4c8
+linux: syscall 66 a0=0x1 a1=0x3efff490 a2=0x2
+Server:		10.0.2.3
+linux: syscall 113 a0=0x1 a1=0x3efff938 a2=0x3efff938
+linux: syscall 73 a0=0x3efff9a0 a1=0x1 a2=0x3efff950
+linux: syscall 63 a0=0x3 a1=0x3efff9a8 a2=0x200
+linux: syscall 113 a0=0x1 a1=0x3efff938 a2=0x3efff938
+linux: syscall 57 a0=0x3 a1=0x0 a2=0x0
+linux: syscall 66 a0=0x1 a1=0x3efffc60 a2=0x2
+Address:	10.0.2.3:53
+
+Non-authoritative answer:
+mirrors.tuna.tsinghua.edu.cn	canonical name = bfdmirrors.s.tuna.tsinghua.edu.cn
+Name:	bfdmirrors.s.tuna.tsinghua.edu.cn
+Address: 101.6.15.130
+
+Non-authoritative answer:
+mirrors.tuna.tsinghua.edu.cn	canonical name = bfdmirrors.s.tuna.tsinghua.edu.cn
+Name:	bfdmirrors.s.tuna.tsinghua.edu.cn
+Address: 2402:f000:1:400::2
+
+linux: syscall 94 a0=0x0 a1=0x0 a2=0x2
+g15 ok
+task: created Linux task ramfs-sh (slot 0, entry 0x28069e5c, sp 0x3efffde0)
+g16: ramfs write test started
+linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
+linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
+linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
+linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 226 a0=0x280bf000 a1=0x1000 a2=0x1
+linux: syscall 226 a0=0x200ec000 a1=0x4000 a2=0x1
+linux: syscall 174 a0=0x3effffb8 a1=0x2f a2=0x3effffb7
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 172 a0=0x3efffb60 a1=0x200f0000 a2=0x3efffb30
+linux: syscall 222 a0=0x0 a1=0x2000 a2=0x3
+linux: syscall 135 a0=0x1 a1=0x3efff800 a2=0x0
+linux: syscall 134 a0=0x11 a1=0x3efff7e0 a2=0x0
+linux: syscall 173 a0=0x38001290 a1=0x4 a2=0x4
+linux: syscall 160 a0=0x3efff980 a1=0x38001030 a2=0x200ef000
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 17 a0=0x3effead0 a1=0x1000 a2=0x200f0248
+linux: syscall 134 a0=0x2 a1=0x0 a2=0x3efffa10
+linux: syscall 134 a0=0x2 a1=0x3efff9f0 a2=0x0
+linux: syscall 134 a0=0x3 a1=0x0 a2=0x3efffa10
+linux: syscall 134 a0=0x3 a1=0x3efff9f0 a2=0x0
+linux: syscall 134 a0=0xf a1=0x0 a2=0x3efffa10
+linux: syscall 56 a0=0xffffffffffffff9c a1=0x38000398 a2=0x20241
+linux: syscall 25 a0=0x1 a1=0x406 a2=0xa
+linux: syscall 25 a0=0x0 a1=0x2 a2=0x1
+linux: syscall 24 a0=0x3 a1=0x1 a2=0x0
+linux: syscall 57 a0=0x3 a1=0x0 a2=0x0
+linux: syscall 64 a0=0x1 a1=0x380040c0 a2=0xf
+linux: syscall 24 a0=0x0 a1=0x1 a2=0x0
+linux: syscall 57 a0=0x0 a1=0x0 a2=0x0
+linux: syscall 79 a0=0xffffffffffffff9c a1=0x38000398 a2=0x3efff1d0
+linux: syscall 135 a0=0x0 a1=0x280a1bc0 a2=0x3efff2d0
+linux: syscall 135 a0=0x0 a1=0x280a1bc8 a2=0x3efff200
+linux: syscall 220 a0=0x11 a1=0x0 a2=0x0
+linux: syscall 96 a0=0x280c2e88 a1=0x280c2d28 a2=0x280c2000
+linux: syscall 135 a0=0x2 a1=0x3efff200 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff200 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff2d0 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff2d0 a2=0x0
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff23c a2=0x0
+linux: syscall 134 a0=0x3 a1=0x3efff1e0 a2=0x0
+linux: syscall 221 a0=0x380003c8 a1=0x38000380 a2=0x38000398
+linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
+linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
+linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
+linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 226 a0=0x280bf000 a1=0x1000 a2=0x1
+linux: syscall 226 a0=0x200ec000 a1=0x4000 a2=0x1
+linux: syscall 174 a0=0x3efffff1 a1=0x2f a2=0x3efffff0
+linux: syscall 56 a0=0xffffffffffffff9c a1=0x3efffff5 a2=0x20000
+linux: syscall 71 a0=0x1 a1=0x3 a2=0x0
+linux: syscall 222 a0=0x0 a1=0x10000 a2=0x3
+linux: syscall 63 a0=0x3 a1=0x38000000 a2=0x10000
+linux: syscall 64 a0=0x1 a1=0x38000000 a2=0xf
+ramfs-write-ok
+linux: syscall 63 a0=0x3 a1=0x38000000 a2=0x10000
+linux: syscall 215 a0=0x38000000 a1=0x10000 a2=0x0
+linux: syscall 57 a0=0x3 a1=0x0 a2=0x0
+linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff23c a2=0x1
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff23c a2=0x1
+linux: syscall 79 a0=0xffffffffffffff9c a1=0x38000390 a2=0x3efff370
+linux: syscall 221 a0=0x380003c0 a1=0x38000378 a2=0x38000390
+linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
+linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
+linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
+linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 226 a0=0x280bf000 a1=0x1000 a2=0x1
+linux: syscall 226 a0=0x200ec000 a1=0x4000 a2=0x1
+linux: syscall 174 a0=0x3efffff8 a1=0x2f a2=0x3efffff7
+linux: syscall 113 a0=0x0 a1=0x3efffcf0 a2=0x3efffcf0
+linux: syscall 29 a0=0x0 a1=0x5413 a2=0x3efffc90
+linux: syscall 29 a0=0x1 a1=0x5413 a2=0x3efffcf8
+linux: syscall 79 a0=0xffffffffffffff9c a1=0x3efffffb a2=0x3efffbb0
+linux: syscall 56 a0=0xffffffffffffff9c a1=0x3efffffb a2=0xa4000
+linux: syscall 25 a0=0x3 a1=0x2 a2=0x1
+linux: syscall 222 a0=0x0 a1=0x2000 a2=0x3
+linux: syscall 61 a0=0x3 a1=0x38000038 a2=0x800
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 79 a0=0xffffffffffffff9c a1=0x38002040 a2=0x3efffb50
+linux: syscall 61 a0=0x3 a1=0x38000038 a2=0x800
+linux: syscall 57 a0=0x3 a1=0x0 a2=0x0
+linux: syscall 215 a0=0x38000000 a1=0x2000 a2=0x0
+linux: syscall 29 a0=0x1 a1=0x5413 a2=0x3efffbc8
+linux: syscall 66 a0=0x1 a1=0x3efffb90 a2=0x2
+t.txt
+linux: syscall 215 a0=0x38002000 a1=0x1000 a2=0x0
+linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
+g16 ok

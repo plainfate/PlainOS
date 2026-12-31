@@ -25,6 +25,7 @@ mod linux;
 mod mm;
 mod net;
 mod notify;
+mod ramfs;
 mod smp;
 mod syscall;
 mod task;
@@ -222,10 +223,13 @@ static LD_MUSL: &[u8] = include_bytes!("../../vendor/ld-musl-aarch64.so.1");
 
 /// G11：注册内嵌只读文件表（给动态链接器/程序用）。
 fn init_g11_fs() {
+    crate::ramfs::init();
     fs::init(&[
         fs::FileEntry { path: "/lib/ld-musl-aarch64.so.1", data: LD_MUSL },
         fs::FileEntry { path: "/lib/libc.musl-aarch64.so.1", data: LD_MUSL },
         fs::FileEntry { path: "/etc/ld-musl-aarch64.path", data: b"/lib\n" },
+        fs::FileEntry { path: "/etc/resolv.conf", data: b"nameserver 10.0.2.3\n" },
+        fs::FileEntry { path: "/etc/hosts", data: b"127.0.0.1 localhost\n10.0.2.2 host\n" },
         fs::FileEntry { path: "/bin/busybox", data: USER_BUSYBOX_DYN },
         fs::FileEntry { path: "/bin/ls", data: USER_BUSYBOX_DYN },
         fs::FileEntry { path: "/bin/cat", data: USER_BUSYBOX_DYN },
@@ -396,6 +400,39 @@ pub fn start_g14_phase() -> bool {
         G11_ENVP,
     );
     console::write_line("g14: busybox wget started");
+    true
+}
+
+/// G15 阶段：用 busybox 的 nslookup 测试 DNS（UDP → 10.0.2.3）。
+pub fn start_g15_phase() -> bool {
+    let _t = task::create_linux_task(
+        USER_BUSYBOX_DYN,
+        "nslookup",
+        &[
+            b"busybox",
+            b"nslookup",
+            b"mirrors.tuna.tsinghua.edu.cn",
+        ],
+        G11_ENVP,
+    );
+    console::write_line("g15: busybox nslookup started");
+    true
+}
+
+/// G16 阶段：可写 ramfs —— busybox shell 写文件、读回来、列目录。
+pub fn start_g16_phase() -> bool {
+    let _t = task::create_linux_task(
+        USER_BUSYBOX_DYN,
+        "ramfs-sh",
+        &[
+            b"busybox",
+            b"sh",
+            b"-c",
+            b"echo ramfs-write-ok > /tmp/t.txt; cat /tmp/t.txt; ls /tmp",
+        ],
+        G11_ENVP,
+    );
+    console::write_line("g16: ramfs write test started");
     true
 }
 

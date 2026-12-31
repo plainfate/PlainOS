@@ -137,11 +137,83 @@ fn write_stat(l0: usize, buf: usize, mode: u32, size: u64) {
     write_user(l0, buf, &st);
 }
 
-/// G11：内嵌目录路径表（fd_file 的高位 0x80 用来标记“这是目录”）。
-const DIR_PATHS: &[&[u8]] = &[b"/", b"/bin", b"/dev", b"/etc", b"/lib", b"/proc", b"/proc/self"];
+/// G11：内嵌目录路径表（fd_file 的高位 0x80 用来标记“这是目录”：0x80..0xBF）。
+/// G16：后面追加了 ramfs 里要用到的目录（/tmp、/usr、/var 等）。
+const DIR_PATHS: &[&[u8]] = &[
+    b"/", b"/bin", b"/dev", b"/etc", b"/lib", b"/proc", b"/proc/self",
+    b"/tmp", b"/usr", b"/usr/bin", b"/usr/lib", b"/usr/share", b"/usr/share/apk",
+    b"/var", b"/var/cache", b"/var/cache/apk", b"/etc/apk", b"/lib/apk",
+    b"/lib/apk/db", b"/usr/share/apk/keys",
+];
 
 fn dir_index(path: &[u8]) -> Option<usize> {
     DIR_PATHS.iter().position(|p| *p == path)
+}
+
+/// G16：动态目录表（ramfs 里的目录，比如 /tmp、/var/cache/apk）。
+/// 目录 fd 的编码是 0x80 | (DIR_PATHS.len() + 动态槽号)，最多 64 个目录槽。
+struct DirTable(UnsafeCell<[&'static [u8]; 44]>);
+// SAFETY: 单核；只在系统调用路径里访问。
+unsafe impl Sync for DirTable {}
+static DIR_TABLE: DirTable = DirTable(UnsafeCell::new([b""; 44]));
+
+fn dir_table() -> &'static mut [&'static [u8]; 44] {
+    // SAFETY: 单核。
+    unsafe { &mut *DIR_TABLE.0.get() }
+}
+
+/// 给目录路径分配/查找目录槽。返回 fd_file 编码（0x80 | idx）。
+fn dir_slot_for(path: &[u8]) -> Option<u8> {
+    if let Some(i) = DIR_PATHS.iter().position(|p| *p == path) {
+        return Some(0x80 | i as u8);
+    }
+    // ramfs 里的目录：路径要 'static（用 ramfs 条目自己的存储）
+    let ridx = crate::ramfs::find(path)?;
+    let sp = crate::ramfs::path_of(ridx);
+    let t = dir_table();
+    for (i, p) in t.iter().enumerate() {
+        if !p.is_empty() && *p == sp {
+            return Some(0x80 | (DIR_PATHS.len() + i) as u8);
+        }
+    }
+    for (i, p) in t.iter_mut().enumerate() {
+        if p.is_empty() {
+            *p = sp;
+            return Some(0x80 | (DIR_PATHS.len() + i) as u8);
+        }
+    }
+    None
+}
+
+/// 路径的父目录（"/a/b" → "/a"，"/a" → "/"）。
+fn parent_of_path(p: &[u8]) -> &[u8] {
+    let mut slash = 0usize;
+    for i in 0..p.len() {
+        if p[i] == b'/' {
+            slash = i;
+        }
+    }
+    if slash == 0 {
+        b"/"
+    } else {
+        &p[..slash]
+    }
+}
+
+/// 由目录 fd 的 fd_file 取目录路径。
+fn dir_path(fi: u8) -> Option<&'static [u8]> {
+    let idx = (fi & 0x3f) as usize;
+    if idx < DIR_PATHS.len() {
+        Some(DIR_PATHS[idx])
+    } else {
+        let j = idx - DIR_PATHS.len();
+        let t = dir_table();
+        if j < t.len() && !t[j].is_empty() {
+            Some(t[j])
+        } else {
+            None
+        }
+    }
 }
 
 fn is_dir_fd(fi: u8) -> bool {
@@ -179,7 +251,67 @@ fn sock_write(fi: u8, l0: usize, buf: usize, len: usize) -> i64 {
         if !copy_from_user(l0, buf + off, &mut tmp[..n]) {
             return if total > 0 { total as i64 } else { EFAULT };
         }
-        let r = crate::net::tcp_send(fi, &tmp[..n]);
+        let r = crate::net::sock_send(fi, &tmp[..n]);
+        if r < 0 {
+            return if total > 0 { total as i64 } else { r };
+        }
+        if r == 0 {
+            break;
+        }
+        total += r as usize;
+        off += r as usize;
+    }
+    total as i64
+}
+
+/// G16：写可写 ramfs 文件（处理 O_APPEND 和文件位置）。
+fn ramfs_write(fi: u8, cur: usize, l0: usize, buf: usize, len: usize, fd: usize) -> i64 {
+    if len > 65536 || !check_buf(l0, buf, len) {
+        return EFAULT;
+    }
+    let idx = (fi - RAMFS_FD_BASE) as usize;
+    let t = task::task_at(cur);
+    let append = t.fd_flags[fd] & 1 != 0;
+    let mut off = if append {
+        match crate::ramfs::stat(idx) {
+            Some((_, size, _)) => size,
+            None => return EBADF,
+        }
+    } else {
+        t.fd_pos[fd] as u32
+    };
+    let mut done = 0usize;
+    while done < len {
+        let n = core::cmp::min(len - done, 1024);
+        let mut tmp = [0u8; 1024];
+        if !copy_from_user(l0, buf + done, &mut tmp[..n]) {
+            return if done > 0 { done as i64 } else { EFAULT };
+        }
+        let w = crate::ramfs::write(idx, off, &tmp[..n]);
+        done += w;
+        off += w as u32;
+        if w < n {
+            break;
+        }
+    }
+    t.fd_pos[fd] = off as usize;
+    done as i64
+}
+
+/// G11：带目的地址的 socket 写（UDP sendto 用）。
+fn sock_write_to(fi: u8, l0: usize, buf: usize, len: usize, ip: [u8; 4], port: u16) -> i64 {
+    if len > 65536 || !check_buf(l0, buf, len) {
+        return EFAULT;
+    }
+    let mut off = 0usize;
+    let mut total = 0usize;
+    while off < len {
+        let n = core::cmp::min(len - off, 1024);
+        let mut tmp = [0u8; 1024];
+        if !copy_from_user(l0, buf + off, &mut tmp[..n]) {
+            return if total > 0 { total as i64 } else { EFAULT };
+        }
+        let r = crate::net::sock_send_dest(fi, ip, port, &tmp[..n]);
         if r < 0 {
             return if total > 0 { total as i64 } else { r };
         }
@@ -202,7 +334,7 @@ fn sock_read(fi: u8, l0: usize, buf: usize, len: usize) -> i64 {
     }
     let n = core::cmp::min(len, 1024);
     let mut tmp = [0u8; 1024];
-    let r = crate::net::tcp_recv(fi, &mut tmp[..n]);
+    let r = crate::net::sock_recv(fi, &mut tmp[..n]);
     if r > 0 {
         write_user(l0, buf, &tmp[..r as usize]);
     }
@@ -270,10 +402,16 @@ fn pollfd_ready(cur: usize, fd: i64) -> u16 {
 // G11：管道（pipe2）——给 busybox shell 的 "cmd | cmd" 用
 // ---------------------------------------------------------------------------
 
-/// fd_file 里管道 fd 的编码：0x40 | (id << 1) | is_write。
-const PIPE_FD_BASE: u8 = 0x40;
+/// fd_file 里管道 fd 的编码：0xE0 | (id << 1) | is_write（G16 起从 0x40 挪到 0xE0，
+/// 把 0x20..0x7F 让给可写 ramfs 文件）。
+const PIPE_FD_BASE: u8 = 0xE0;
+const PIPE_FD_END: u8 = 0xF0;
 const MAX_PIPES: usize = 8;
 const PIPE_BUF_SIZE: usize = 1024;
+
+/// G16：可写 ramfs 文件的 fd_file 编码：0x20..0x7F（96 个，对应 ramfs 条目号 0..95）。
+const RAMFS_FD_BASE: u8 = 0x20;
+const RAMFS_FD_COUNT: usize = 96;
 
 #[derive(Clone, Copy)]
 struct Pipe {
@@ -309,7 +447,12 @@ fn pipes() -> &'static mut [Pipe; MAX_PIPES] {
 }
 
 fn is_pipe_fd(fi: u8) -> bool {
-    fi >= PIPE_FD_BASE && fi < 0x80
+    fi >= PIPE_FD_BASE && fi < PIPE_FD_END
+}
+
+/// G16：这个 fd_file 是不是可写 ramfs 文件（0x20..0x7F）。
+fn is_ramfs_fd(fi: u8) -> bool {
+    fi >= RAMFS_FD_BASE && fi < RAMFS_FD_BASE + RAMFS_FD_COUNT as u8
 }
 
 /// 从管道读数据到用户缓冲（尽量多读），返回读到的字节数。
@@ -431,6 +574,8 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             };
             if is_sock_fd(fi0) {
                 sock_write(fi0, l0, buf, len)
+            } else if is_ramfs_fd(fi0) {
+                ramfs_write(fi0, cur, l0, buf, len, fd as usize)
             } else {
             let is_pipe_w = fd >= 0 && fd < 16 && {
                 let fi = task::task_at(cur).fd_file[fd as usize];
@@ -513,6 +658,27 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                 let fi = t.fd_file[fd as usize];
                 if fi == 0xFF {
                     EBADF
+                } else if is_ramfs_fd(fi) {
+                    // G16：可写 ramfs 文件
+                    let idx = (fi - RAMFS_FD_BASE) as usize;
+                    let mut pos = t.fd_pos[fd as usize];
+                    let mut done = 0usize;
+                    while done < len {
+                        let n = core::cmp::min(len - done, 1024);
+                        let mut tmp = [0u8; 1024];
+                        let got = crate::ramfs::read(idx, pos as u32, &mut tmp[..n]);
+                        if got == 0 {
+                            break;
+                        }
+                        write_user(l0, buf + done, &tmp[..got]);
+                        pos += got;
+                        done += got;
+                        if got < n {
+                            break;
+                        }
+                    }
+                    t.fd_pos[fd as usize] = pos;
+                    done as i64
                 } else if let Some(f) = fs::by_index(fi as usize) {
                     let pos = t.fd_pos[fd as usize];
                     if pos >= f.data.len() {
@@ -679,7 +845,12 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                 if fi == 0xFF {
                     EBADF
                 } else {
-                    let size = fs::by_index(fi as usize).map(|f| f.data.len()).unwrap_or(0) as i64;
+                    let size = if is_ramfs_fd(fi) {
+                        let idx = (fi - RAMFS_FD_BASE) as usize;
+                        crate::ramfs::stat(idx).map(|(_, sz, _)| sz as i64).unwrap_or(0)
+                    } else {
+                        fs::by_index(fi as usize).map(|f| f.data.len()).unwrap_or(0) as i64
+                    };
                     let base = match whence {
                         0 => 0,
                         1 => t.fd_pos[fd as usize] as i64,
@@ -730,6 +901,7 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                     crate::net::sock_free(fi);
                 }
                 t.fd_file[fd as usize] = 0xFF;
+                t.fd_flags[fd as usize] = 0;
                 t.fd_pos[fd as usize] = 0;
                 0
             } else if (0..=2).contains(&fd) {
@@ -802,36 +974,185 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             }
         }
         56 => {
-            // openat(dirfd, path, flags, mode)：只查内嵌只读文件表
+            // openat(dirfd, path, flags, mode)
+            // G16：先查可写 ramfs（支持创建/截断/追加），再退回只读内嵌表。
+            let dirfd = frame.regs[0] as i64;
             let path_ptr = frame.regs[1] as usize;
+            let flags = frame.regs[2] as usize;
+            let mode = frame.regs[3] as usize;
             let mut path = [0u8; 256];
             match read_user_path(l0, path_ptr, &mut path) {
                 Some(n) => {
                     let p = &path[..n];
+                    let want_write = (flags & 3) != 0;
+                    let o_creat = flags & 0o100 != 0;
+                    let o_excl = flags & 0o200 != 0;
+                    let o_trunc = flags & 0o1000 != 0;
+                    let o_append = flags & 0o2000 != 0;
+                    let o_dir = flags & 0o200000 != 0;
+                    // 拼出绝对路径再规范化
+                    let mut full = [0u8; 256];
+                    let flen;
+                    if n > 0 && p[0] == b'/' {
+                        full[..n].copy_from_slice(p);
+                        flen = n;
+                    } else {
+                        // 相对路径：AT_FDCWD（-100）当 "/"，否则用目录 fd 的路径
+                        let base: &[u8] = if dirfd == -100 {
+                            b"/"
+                        } else if dirfd >= 3 && dirfd < 16 {
+                            let dfi = task::task_at(cur).fd_file[dirfd as usize];
+                            if is_dir_fd(dfi) {
+                                dir_path(dfi).unwrap_or(b"/")
+                            } else {
+                                b"/"
+                            }
+                        } else {
+                            b"/"
+                        };
+                        let need = base.len() + 1 + n;
+                        if need > full.len() {
+                            frame.regs[0] = (-36i64) as u64; // ENAMETOOLONG
+                            return false;
+                        }
+                        full[..base.len()].copy_from_slice(base);
+                        full[base.len()] = b'/';
+                        full[base.len() + 1..need].copy_from_slice(p);
+                        flen = need;
+                    }
+                    let mut norm = [0u8; 96];
+                    let np = match crate::ramfs::normalize(&full[..flen], &mut norm) {
+                        Some(m) => &norm[..m],
+                        None => {
+                            frame.regs[0] = (-36i64) as u64;
+                            return false;
+                        }
+                    };
                     let t = task::task_at(cur);
-                    if let Some(idx) = fs::index_of(p) {
+                    // 1) ramfs 已有条目
+                    if let Some(ri) = crate::ramfs::find_raw(np) {
+                        let kind = crate::ramfs::stat(ri).map(|s| s.0);
+                        match kind {
+                            Some(crate::ramfs::Kind::Dir) => {
+                                if want_write {
+                                    frame.regs[0] = (-21i64) as u64; // EISDIR
+                                    return false;
+                                }
+                                match (dir_slot_for(np), fd_alloc(t)) {
+                                    (Some(fi), Some(fd)) => {
+                                        t.fd_file[fd] = fi;
+                                        t.fd_pos[fd] = 0;
+                                        t.fd_flags[fd] = 0;
+                                        frame.regs[0] = fd as u64;
+                                        return false;
+                                    }
+                                    _ => {
+                                        frame.regs[0] = ENOMEM as u64;
+                                        return false;
+                                    }
+                                }
+                            }
+                            Some(crate::ramfs::Kind::Symlink) => {
+                                frame.regs[0] = (-40i64) as u64; // ELOOP
+                                return false;
+                            }
+                            _ => {
+                                match fd_alloc(t) {
+                                    Some(fd) => {
+                                        if o_trunc && want_write {
+                                            crate::ramfs::truncate(ri, 0);
+                                        }
+                                        t.fd_file[fd] = RAMFS_FD_BASE + ri as u8;
+                                        t.fd_pos[fd] = 0;
+                                        t.fd_flags[fd] = if o_append { 1 } else { 0 };
+                                        frame.regs[0] = fd as u64;
+                                        return false;
+                                    }
+                                    None => {
+                                        frame.regs[0] = ENOMEM as u64;
+                                        return false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // 2) 只读内嵌文件
+                    if let Some(idx) = fs::index_of(np) {
+                        if o_dir {
+                            frame.regs[0] = (-20i64) as u64; // ENOTDIR
+                            return false;
+                        }
+                        if want_write {
+                            frame.regs[0] = (-30i64) as u64; // EROFS
+                            return false;
+                        }
                         match fd_alloc(t) {
                             Some(fd) => {
                                 t.fd_file[fd] = idx as u8;
                                 t.fd_pos[fd] = 0;
-                                fd as i64
+                                t.fd_flags[fd] = 0;
+                                frame.regs[0] = fd as u64;
+                                return false;
                             }
-                            None => ENOMEM,
-                        }
-                    } else if let Some(di) = dir_index(p) {
-                        match fd_alloc(t) {
-                            Some(fd) => {
-                                t.fd_file[fd] = 0x80 | di as u8;
-                                t.fd_pos[fd] = 0;
-                                fd as i64
+                            None => {
+                                frame.regs[0] = ENOMEM as u64;
+                                return false;
                             }
-                            None => ENOMEM,
                         }
-                    } else {
-                        ENOENT
                     }
+                    // 3) O_CREAT：在 ramfs 里新建
+                    if o_creat {
+                        if o_excl {
+                            frame.regs[0] = (-17i64) as u64; // EEXIST
+                            return false;
+                        }
+                        match crate::ramfs::create(np, mode as u16) {
+                            Some(ri) => match fd_alloc(t) {
+                                Some(fd) => {
+                                    t.fd_file[fd] = RAMFS_FD_BASE + ri as u8;
+                                    t.fd_pos[fd] = 0;
+                                    t.fd_flags[fd] = if o_append { 1 } else { 0 };
+                                    frame.regs[0] = fd as u64;
+                                    return false;
+                                }
+                                None => {
+                                    frame.regs[0] = ENOMEM as u64;
+                                    return false;
+                                }
+                            },
+                            None => {
+                                frame.regs[0] = if crate::ramfs::is_dir(parent_of_path(np)) {
+                                    (-28i64) as u64 // ENOSPC
+                                } else {
+                                    ENOENT as u64
+                                };
+                                return false;
+                            }
+                        }
+                    }
+                    // 4) 目录（只读层或 ramfs 里已有的目录）
+                    if crate::ramfs::is_dir(np) || fs::is_dir(np) {
+                        match (dir_slot_for(np), fd_alloc(t)) {
+                            (Some(fi), Some(fd)) => {
+                                t.fd_file[fd] = fi;
+                                t.fd_pos[fd] = 0;
+                                t.fd_flags[fd] = 0;
+                                frame.regs[0] = fd as u64;
+                                return false;
+                            }
+                            _ => {
+                                frame.regs[0] = ENOMEM as u64;
+                                return false;
+                            }
+                        }
+                    }
+                    frame.regs[0] = ENOENT as u64;
+                    return false;
                 }
-                None => EFAULT,
+                None => {
+                    frame.regs[0] = EFAULT as u64;
+                    return false;
+                }
             }
         }
         25 => {
@@ -877,10 +1198,10 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             let stype = frame.regs[1] as i64;
             if domain != 2 {
                 EAFNOSUPPORT
-            } else if stype & 0xf != 1 {
+            } else if stype & 0xf != 1 && stype & 0xf != 2 {
                 EOPNOTSUPP
             } else {
-                match crate::net::sock_alloc(1) {
+                match crate::net::sock_alloc(stype & 0xf) {
                     Some(fi) => {
                         let t = task::task_at(cur);
                         let mut fd = -1i64;
@@ -917,7 +1238,7 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                 ENOTSOCK
             } else {
                 match read_sockaddr_in(l0, addr, alen) {
-                    Some((ip, port)) => crate::net::tcp_connect(fi, ip, port),
+                    Some((ip, port)) => crate::net::sock_connect(fi, ip, port),
                     None => EINVAL,
                 }
             }
@@ -927,6 +1248,8 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             let fd = frame.regs[0] as i64;
             let buf = frame.regs[1] as usize;
             let len = frame.regs[2] as usize;
+            let dest = frame.regs[4] as usize;
+            let destlen = frame.regs[5] as usize;
             let fi = if fd >= 3 && fd < 16 {
                 task::task_at(cur).fd_file[fd as usize]
             } else {
@@ -934,6 +1257,11 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             };
             if !is_sock_fd(fi) {
                 ENOTSOCK
+            } else if dest != 0 && destlen >= 8 {
+                match read_sockaddr_in(l0, dest, destlen) {
+                    Some((ip, port)) => sock_write_to(fi, l0, buf, len, ip, port),
+                    None => EINVAL,
+                }
             } else {
                 sock_write(fi, l0, buf, len)
             }
@@ -943,6 +1271,8 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             let fd = frame.regs[0] as i64;
             let buf = frame.regs[1] as usize;
             let len = frame.regs[2] as usize;
+            let src = frame.regs[4] as usize;
+            let srclenp = frame.regs[5] as usize;
             let fi = if fd >= 3 && fd < 16 {
                 task::task_at(cur).fd_file[fd as usize]
             } else {
@@ -951,7 +1281,23 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             if !is_sock_fd(fi) {
                 ENOTSOCK
             } else {
-                sock_read(fi, l0, buf, len)
+                let r = sock_read(fi, l0, buf, len);
+                if r >= 0 && src != 0 && srclenp != 0 && check_buf_writable(l0, src, 16) {
+                    let (a, b, c, d, port) = crate::net::udp_last_src(fi);
+                    let mut sa = [0u8; 16];
+                    sa[0] = 2;
+                    sa[2] = (port >> 8) as u8;
+                    sa[3] = (port & 0xff) as u8;
+                    sa[4] = a;
+                    sa[5] = b;
+                    sa[6] = c;
+                    sa[7] = d;
+                    write_user(l0, src, &sa);
+                    if check_buf_writable(l0, srclenp, 4) {
+                        write_user(l0, srclenp, &16u32.to_le_bytes());
+                    }
+                }
+                r
             }
         }
         208 | 209 => {
@@ -1112,6 +1458,20 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                     } else if is_sock_fd(fi) {
                         write_stat(l0, buf, 0o140777, 0);
                         0
+                    } else if is_ramfs_fd(fi) {
+                        let idx = (fi - RAMFS_FD_BASE) as usize;
+                        match crate::ramfs::stat(idx) {
+                            Some((kind, size, mode)) => {
+                                let m = match kind {
+                                    crate::ramfs::Kind::Dir => 0o040000 | mode as u32,
+                                    crate::ramfs::Kind::Symlink => 0o120000 | mode as u32,
+                                    _ => 0o100000 | mode as u32,
+                                };
+                                write_stat(l0, buf, m, size as u64);
+                                0
+                            }
+                            None => EBADF,
+                        }
                     } else if fi != 0xFF {
                         if let Some(f) = fs::by_index(fi as usize) {
                             write_stat(l0, buf, 0o100644, f.data.len() as u64);
@@ -1139,6 +1499,23 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             } else {
                 let mut path = [0u8; 256];
                 let n = read_user_path(l0, path_ptr, &mut path).unwrap_or(0);
+                let mut norm = [0u8; 96];
+                if n > 0 {
+                    if let Some(nn) = crate::ramfs::normalize(&path[..n], &mut norm) {
+                        if let Some(ri) = crate::ramfs::find(&norm[..nn]) {
+                            if let Some((kind, size, mode)) = crate::ramfs::stat(ri) {
+                                let m = match kind {
+                                    crate::ramfs::Kind::Dir => 0o040000 | mode as u32,
+                                    crate::ramfs::Kind::Symlink => 0o120000 | mode as u32,
+                                    _ => 0o100000 | mode as u32,
+                                };
+                                write_stat(l0, buf, m, size as u64);
+                                frame.regs[0] = 0;
+                                return false;
+                            }
+                        }
+                    }
+                }
                 let f = if n == 0 && dirfd >= 3 && dirfd < 16 {
                     let fi = task::task_at(cur).fd_file[dirfd as usize];
                     if fi != 0xFF { fs::by_index(fi as usize) } else { None }
@@ -1196,37 +1573,54 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                 if !is_dir_fd(fi) {
                     EBADF
                 } else {
-                    let di = (fi & 0x7f) as usize;
-                    if di >= DIR_PATHS.len() {
-                        EBADF
-                    } else {
-                        let path = DIR_PATHS[di];
-                        let total = fs::dir_count(path);
-                        let mut pos = t.fd_pos[fd as usize];
-                        let mut written = 0usize;
-                        while pos < total {
-                            let (name, is_dir) = match fs::dir_entry(path, pos) {
-                                Some(e) => e,
-                                None => break,
-                            };
-                            let reclen = (19 + name.len() + 1 + 7) & !7;
-                            if written + reclen > count || !check_buf_writable(l0, buf + written, reclen) {
-                                break;
-                            }
-                            write_dirent(
-                                l0,
-                                buf + written,
-                                (pos + 1) as u64,
-                                (pos + 1) as i64,
-                                if is_dir { 4 } else { 8 },
-                                name.as_bytes(),
-                            );
-                            written += reclen;
-                            pos += 1;
+                    let path = match dir_path(fi) {
+                        Some(p) => p,
+                        None => {
+                            frame.regs[0] = EBADF as u64;
+                            return false;
                         }
-                        t.fd_pos[fd as usize] = pos;
-                        written as i64
+                    };
+                    // G16：只读内嵌条目 + ramfs 条目（同名时以 ramfs 为准）
+                    let ro_total = fs::dir_count(path);
+                    let mut pos = t.fd_pos[fd as usize];
+                    let mut written = 0usize;
+                    loop {
+                        let (name, is_dir): (&[u8], bool);
+                        if pos < ro_total {
+                            match fs::dir_entry(path, pos) {
+                                Some(e) => {
+                                    name = e.0.as_bytes();
+                                    is_dir = e.1;
+                                }
+                                None => break,
+                            }
+                        } else {
+                            let rpos = pos - ro_total;
+                            match crate::ramfs::dir_entry(path, rpos) {
+                                Some((n, kind)) => {
+                                    name = n;
+                                    is_dir = kind == crate::ramfs::Kind::Dir;
+                                }
+                                None => break,
+                            }
+                        }
+                        let reclen = (19 + name.len() + 1 + 7) & !7;
+                        if written + reclen > count || !check_buf_writable(l0, buf + written, reclen) {
+                            break;
+                        }
+                        write_dirent(
+                            l0,
+                            buf + written,
+                            (pos + 1) as u64,
+                            (pos + 1) as i64,
+                            if is_dir { 4 } else { 8 },
+                            name,
+                        );
+                        written += reclen;
+                        pos += 1;
                     }
+                    t.fd_pos[fd as usize] = pos;
+                    written as i64
                 }
             }
         }

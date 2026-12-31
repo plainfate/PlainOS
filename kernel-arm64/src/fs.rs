@@ -8,7 +8,7 @@
 use core::cell::UnsafeCell;
 
 /// 最多几个文件。
-pub const MAX_FILES: usize = 16;
+pub const MAX_FILES: usize = 32;
 
 #[derive(Clone, Copy)]
 pub struct FileEntry {

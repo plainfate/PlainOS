@@ -1,4 +1,4 @@
-﻿//! G11：内核 TCP/IP 协议栈（smoltcp）+ virtio-net 驱动 + Linux socket 后端。
+//! G11：内核 TCP/IP 协议栈（smoltcp）+ virtio-net 驱动 + Linux socket 后端。
 //!
 //! 为什么放内核里：Linux 兼容层要支持 `socket/connect/read/write`，而 smoltcp 需要
 //! 一个能收发的网卡设备。G9 的 netd 是用户态驱动，但 Linux 程序（busybox wget、apk）
@@ -24,7 +24,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
-use smoltcp::socket::tcp;
+use smoltcp::socket::{tcp, udp};
 use smoltcp::time::Instant;
 use smoltcp::wire::{
     EthernetAddress, HardwareAddress, IpAddress, IpCidr, IpEndpoint, IpListenEndpoint,
@@ -452,14 +452,20 @@ pub const MAX_SOCKS: usize = 8;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SockKind {
     Tcp,
+    Udp,
 }
 
 #[derive(Clone, Copy)]
 struct Sock {
     kind: SockKind,
     handle: Option<SocketHandle>,
-    /// UDP 目标（连接后记住对端）；TCP 不用
+    /// 对端地址（UDP connect 后记住；TCP 不用）
     peer: (u8, u8, u8, u8, u16),
+    has_peer: bool,
+    /// 最近一次 UDP 收到数据的来源（recvfrom 用）
+    last_src: (u8, u8, u8, u8, u16),
+    /// UDP 是否已经绑定了本地端口
+    bound: bool,
 }
 
 struct SockTable(UnsafeCell<[Option<Sock>; MAX_SOCKS]>);
@@ -474,7 +480,7 @@ fn socks() -> &'static mut [Option<Sock>; MAX_SOCKS] {
 }
 
 /// 新建一个 socket，返回 fd_file 编码（0xC0|槽号）。
-/// `kind`: 1 = SOCK_STREAM，2 = SOCK_DGRAM。目前只支持 TCP（UDP 后面加）。
+/// `kind`: 1 = SOCK_STREAM（TCP），2 = SOCK_DGRAM（UDP）。
 pub fn sock_alloc(kind: i64) -> Option<u8> {
     let st = stack().as_mut()?;
     let table = socks();
@@ -484,6 +490,12 @@ pub fn sock_alloc(kind: i64) -> Option<u8> {
         let tx = tcp::SocketBuffer::new(vec![0u8; 8192]);
         let s = tcp::Socket::new(rx, tx);
         (SockKind::Tcp, st.sockets.add(s))
+    } else if kind == 2 {
+        // UDP：小缓冲即可（DNS 报文最大 512 字节，加些余量）
+        let rx = udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 4], vec![0u8; 2048]);
+        let tx = udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 4], vec![0u8; 2048]);
+        let s = udp::Socket::new(rx, tx);
+        (SockKind::Udp, st.sockets.add(s))
     } else {
         return None;
     };
@@ -491,8 +503,27 @@ pub fn sock_alloc(kind: i64) -> Option<u8> {
         kind: k,
         handle: Some(handle),
         peer: (0, 0, 0, 0, 0),
+        has_peer: false,
+        last_src: (0, 0, 0, 0, 0),
+        bound: false,
     });
     Some(SOCK_FD_BASE | slot as u8)
+}
+
+/// 给 UDP socket 绑定一个本地端口（第一次发送/接收前调用）。
+fn udp_ensure_bound(st: &mut Stack, h: SocketHandle) -> bool {
+    static NEXT_UPORT: core::sync::atomic::AtomicU16 =
+        core::sync::atomic::AtomicU16::new(41000);
+    let sock = st.sockets.get_mut::<udp::Socket>(h);
+    if sock.endpoint().port != 0 {
+        return true;
+    }
+    let p = NEXT_UPORT.fetch_add(1, Ordering::Relaxed);
+    sock.bind(IpListenEndpoint {
+        addr: None,
+        port: p,
+    })
+    .is_ok()
 }
 
 fn sock_of(fi: u8) -> Option<(usize, Sock)> {
@@ -512,17 +543,25 @@ pub fn sock_free(fi: u8) {
                     let sock = st.sockets.get_mut::<tcp::Socket>(h);
                     sock.close();
                 }
+                SockKind::Udp => {
+                    let sock = st.sockets.get_mut::<udp::Socket>(h);
+                    sock.close();
+                }
             }
             // 让 FIN 发出去（等一小会儿）
             let deadline = now_ms() + 300;
             while now_ms() < deadline {
                 poll();
-                if let Some(st2) = stack().as_mut() {
-                    if let Some(h2) = s.handle {
-                        if st2.sockets.get::<tcp::Socket>(h2).state() == tcp::State::Closed {
-                            break;
+                if s.kind == SockKind::Tcp {
+                    if let Some(st2) = stack().as_mut() {
+                        if let Some(h2) = s.handle {
+                            if st2.sockets.get::<tcp::Socket>(h2).state() == tcp::State::Closed {
+                                break;
+                            }
                         }
                     }
+                } else {
+                    break;
                 }
             }
             if let Some(st3) = stack().as_mut() {
@@ -532,6 +571,176 @@ pub fn sock_free(fi: u8) {
         socks()[idx] = None;
     }
 }
+
+/// connect 的通用入口：TCP 走三次握手，UDP 记住对端地址即可。
+pub fn sock_connect(fi: u8, ip: [u8; 4], port: u16) -> i64 {
+    let (_, s) = match sock_of(fi) {
+        Some(v) => v,
+        None => return EBADF,
+    };
+    if s.kind == SockKind::Tcp {
+        return tcp_connect(fi, ip, port);
+    }
+    // UDP：绑定本地端口、记住对端
+    let st = match stack().as_mut() {
+        Some(st) => st,
+        None => return ENETUNREACH,
+    };
+    if let Some(h) = s.handle {
+        if !udp_ensure_bound(st, h) {
+            return EBADF;
+        }
+    }
+    if let Some(slot) = socks()[((fi - SOCK_FD_BASE) as usize)].as_mut() {
+        slot.peer = (ip[0], ip[1], ip[2], ip[3], port);
+        slot.has_peer = true;
+    }
+    0
+}
+
+/// UDP 发送到指定地址。
+pub fn udp_send_to(fi: u8, ip: [u8; 4], port: u16, data: &[u8]) -> i64 {
+    let (_, s) = match sock_of(fi) {
+        Some(v) => v,
+        None => return EBADF,
+    };
+    let h = match s.handle {
+        Some(h) => h,
+        None => return EBADF,
+    };
+    let st = match stack().as_mut() {
+        Some(st) => st,
+        None => return ENETUNREACH,
+    };
+    if !udp_ensure_bound(st, h) {
+        return EBADF;
+    }
+    let remote = IpEndpoint::new(IpAddress::v4(ip[0], ip[1], ip[2], ip[3]), port);
+    {
+        let sock = st.sockets.get_mut::<udp::Socket>(h);
+        if let Err(_) = sock.send_slice(data, remote) {
+            return EAGAIN_IO;
+        }
+    }
+    // 把包发出去
+    let deadline = now_ms() + 2000;
+    while now_ms() < deadline {
+        poll();
+        if let Some(st2) = stack().as_mut() {
+            if st2.sockets.get::<udp::Socket>(h).send_queue() == 0 {
+                break;
+            }
+        }
+        core::hint::spin_loop();
+    }
+    data.len() as i64
+}
+
+/// UDP 发送（用 connect 记住的对端）。
+pub fn udp_send(fi: u8, data: &[u8]) -> i64 {
+    let (_, s) = match sock_of(fi) {
+        Some(v) => v,
+        None => return EBADF,
+    };
+    if !s.has_peer {
+        return ENOTCONN_IO;
+    }
+    let p = s.peer;
+    udp_send_to(fi, [p.0, p.1, p.2, p.3], p.4, data)
+}
+
+/// UDP 接收（阻塞轮询最多 5 秒）。
+pub fn udp_recv(fi: u8, buf: &mut [u8]) -> i64 {
+    let (_, s) = match sock_of(fi) {
+        Some(v) => v,
+        None => return EBADF,
+    };
+    let h = match s.handle {
+        Some(h) => h,
+        None => return EBADF,
+    };
+    let st = match stack().as_mut() {
+        Some(st) => st,
+        None => return ENETUNREACH,
+    };
+    if !udp_ensure_bound(st, h) {
+        return EBADF;
+    }
+    let deadline = now_ms() + 5000;
+    loop {
+        poll();
+        let sock = st.sockets.get_mut::<udp::Socket>(h);
+        if sock.can_recv() {
+            match sock.recv_slice(buf) {
+                Ok((n, meta)) => {
+                    let a = match meta.endpoint.addr {
+                        IpAddress::Ipv4(v4) => v4.octets(),
+                        _ => [0, 0, 0, 0],
+                    };
+                    if let Some(slot) = socks()[((fi - SOCK_FD_BASE) as usize)].as_mut() {
+                        slot.last_src = (a[0], a[1], a[2], a[3], meta.endpoint.port);
+                    }
+                    return n as i64;
+                }
+                Err(_) => {}
+            }
+        }
+        if now_ms() > deadline {
+            return ETIMEDOUT;
+        }
+        core::hint::spin_loop();
+    }
+}
+
+/// 通用发送：按 socket 类型分派（sendto 没有目的地址时用）。
+pub fn sock_send(fi: u8, data: &[u8]) -> i64 {
+    let (_, s) = match sock_of(fi) {
+        Some(v) => v,
+        None => return EBADF,
+    };
+    if s.kind == SockKind::Tcp {
+        tcp_send(fi, data)
+    } else {
+        udp_send(fi, data)
+    }
+}
+
+/// 带目的地址的发送（sendto）：UDP 用目的地址，TCP 忽略目的地址。
+pub fn sock_send_dest(fi: u8, ip: [u8; 4], port: u16, data: &[u8]) -> i64 {
+    let (_, s) = match sock_of(fi) {
+        Some(v) => v,
+        None => return EBADF,
+    };
+    if s.kind == SockKind::Tcp {
+        tcp_send(fi, data)
+    } else {
+        udp_send_to(fi, ip, port, data)
+    }
+}
+
+/// 通用接收：按 socket 类型分派。
+pub fn sock_recv(fi: u8, buf: &mut [u8]) -> i64 {
+    let (_, s) = match sock_of(fi) {
+        Some(v) => v,
+        None => return EBADF,
+    };
+    if s.kind == SockKind::Tcp {
+        tcp_recv(fi, buf)
+    } else {
+        udp_recv(fi, buf)
+    }
+}
+
+/// 这个 socket 最近一次 UDP 收到的来源地址（recvfrom 回填用）。
+pub fn udp_last_src(fi: u8) -> (u8, u8, u8, u8, u16) {
+    match sock_of(fi) {
+        Some((_, s)) => s.last_src,
+        None => (0, 0, 0, 0, 0),
+    }
+}
+
+const EAGAIN_IO: i64 = -11;
+const ENOTCONN_IO: i64 = -107;
 
 // ---------- TCP 操作 ----------
 
@@ -683,6 +892,9 @@ pub fn tcp_readable(fi: u8) -> bool {
         None => return false,
     };
     if let Some(st) = stack().as_mut() {
+        if s.kind == SockKind::Udp {
+            return st.sockets.get::<udp::Socket>(h).can_recv();
+        }
         let sock = tcp_socket(st, h);
         if sock.can_recv() {
             return true;
@@ -707,6 +919,9 @@ pub fn tcp_writable(fi: u8) -> bool {
         None => return false,
     };
     if let Some(st) = stack().as_mut() {
+        if s.kind == SockKind::Udp {
+            return st.sockets.get::<udp::Socket>(h).can_send();
+        }
         let sock = tcp_socket(st, h);
         matches!(sock.state(), tcp::State::Established | tcp::State::CloseWait) && sock.can_send()
     } else {

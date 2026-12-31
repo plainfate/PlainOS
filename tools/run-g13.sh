@@ -68,7 +68,15 @@ for mark in "net: up, mac " "g13: net-hello started" \
             "Connecting to 10.0.2.2:18080" \
             "writing to stdout" \
             "written to stdout" \
-            "g14 ok"; do
+            "g14 ok" \
+            "g15: busybox nslookup started" \
+            "Non-authoritative answer:" \
+            "canonical name" \
+            "g15 ok" \
+            "g16: ramfs write test started" \
+            "ramfs-write-ok" \
+            "t.txt" \
+            "g16 ok"; do
     if grep -qF "$mark" "$LOG"; then
         say "  [OK] $mark"
     else
