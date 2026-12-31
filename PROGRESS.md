@@ -294,11 +294,22 @@
 - [x] G7：多核 SMP（最小版：从核启动 + 独立定时器；每核调度/IPI/锁待做）
 - [x] G9：网络服务（通过，日志 `logs/g9-qemu.log`）
 - [x] G10：Linux 兼容层 · 起步（通过，日志 `logs/g10-qemu.log`）
-- [ ] G11：Linux 兼容层 · 扩展与加速（部分完成：busybox 动态链接、getdents64、fork/exec/wait4、管道都跑通；线程/信号/apk 未做）
+- [ ] G11：Linux 兼容层 · 扩展与加速（部分完成：busybox 动态链接、getdents64、fork/exec/wait4、管道、**内核 TCP/IP + socket（wget 可用）** 都跑通；线程/信号/apk 未做）
 - [x] G12：持久化文件系统（用户态 virtio-blk + PLAINFS1，两次启动验证，日志 `logs/g12-qemu-1.log` / `logs/g12-qemu-2.log`）
 - [ ] 发行镜像 PlainOS v0.01（**可引导镜像已跑通**：UEFI 加载器 + raw/qcow2/ISO/tar；还没做原生包管理/自写 shell/apk 等，见下）
 
-### 发行镜像 PlainOS v0.01（进行中，暂停于 2026-12-31）
+### G13/G14：内核网络 + busybox wget（2026-12-31 通过）
+
+- [x] `kernel-arm64/src/net.rs`：内核 TCP/IP 栈（smoltcp 0.13，`alloc` 特性）+ legacy virtio-mmio v1 的 virtio-net 驱动（移植 G9 netd 的寄存器/队列初始化）+ 忙等轮询（SVC 里中断关闭，用 `CNTPCT_EL0` 做毫秒时钟与超时）。写死 QEMU user 网络：本机 10.0.2.15/24、网关 10.0.2.2。
+- [x] `kernel-arm64/src/heap.rs`：bump 全局分配器（2 MiB 静态堆，给 smoltcp 的 `Vec` 缓冲用）
+- [x] `linux.rs` socket 系统调用：198 socket、203 connect、206 sendto、207 recvfrom、208/209 setsockopt/getsockopt、210 shutdown、200 bind、204/205 getsockname/getpeername（简化）、103 setitimer、102 getitimer、29 ioctl（socket 上成功）；`read/write/close/writev/ppoll/fstat` 支持 socket fd（fd_file 编码 0xC0..0xC7）
+- [x] `user/net-hello`（标准 musl Linux 程序，`std::net::TcpStream`）：连 `10.0.2.2:18080`、发 HTTP GET、读回宿主内容
+- [x] G14：Alpine 官方 busybox 的 `wget -O - http://10.0.2.2:18080/hello.txt` 成功下载并打印 `hello from host http server`
+- [x] 验收：`tools/run-g13.sh`（宿主起 python3 http.server，QEMU 带 virtio-net user），日志 `logs/g13-qemu.log`、`logs/g13-run.log`；G1–G12 不回归；退出码 0
+- [x] 踩坑：① 空 fd 标记 0xFF 也被 `>= 0xC0` 判成 socket → 导致 stdout 全丢，改为 0xC0..0xC7；② busybox wget 用 writev(66) 发请求，原来 writev 只支持 stdout → 加 socket 分支；③ wget 调 setitimer(103)，原来返回 ENOSYS
+- [ ] 还没做（apk 剩余）：**UDP + DNS**（/etc/resolv.conf、/etc/hosts）、**可写文件系统**（apk 要写 /etc/apk/world、/lib/apk/db/installed、/var/cache/apk、解包到 /usr）、**apk-tools 与依赖库**（libapk、libcrypto3、libssl3、libz、ca-certificates-bundle）、TLS（或走 http 镜像）
+
+### 发行镜像 PlainOS v0.01（可引导镜像已通过，2026-12-31）
 
 - [x] 探测：Alpine aarch64 仓库有 `grub`、`grub-efi`、`dosfstools`、`mtools`、`parted`；QEMU 自带 aarch64 UEFI 固件 `/usr/share/qemu/edk2-aarch64-code.fd`
 - [x] 下载 `grub-efi`（arm64-efi 模块，`/tmp/alpine-aarch64/grubefi/usr/lib/grub/arm64-efi/`，500 个文件，有 linux/normal/fat/part_gpt/search/echo/configfile/boot.mod）；宿主机装了 `grub` 包 → `/usr/bin/grub-mkimage` 2.14

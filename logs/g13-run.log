@@ -1,4 +1,4 @@
-宿主 HTTP 服务: 127.0.0.1:18080 (pid 1323)，内容 hello.txt
+宿主 HTTP 服务: 127.0.0.1:18080 (pid 40)，内容 hello.txt
 hello from host http server
 --- QEMU 启动（带 virtio-net user 网络）---
 QEMU 退出码: 0
@@ -12,6 +12,11 @@ QEMU 退出码: 0
   [OK] net-hello: done
   [OK] net-hello: ok
   [OK] g13 ok
+  [OK] g14: busybox wget started
+  [OK] Connecting to 10.0.2.2:18080
+  [OK] writing to stdout
+  [OK] written to stdout
+  [OK] g14 ok
 --- 不回归：G1–G12 关键标记 ---
   [OK] hello world
   [OK] g2 ok
@@ -35,10 +40,10 @@ net-hello: connected
 net-hello: request sent
 net-hello: got: HTTP/1.0 200 OK
 net-hello: got: Server: SimpleHTTP/0.6 Python/3.14.5
-net-hello: got: Date: Thu, 31 Dec 2026 11:32:00 GMT
+net-hello: got: Date: Thu, 31 Dec 2026 11:34:56 GMT
 net-hello: got: Content-type: text/plain
 net-hello: got: Content-Length: 28
-net-hello: got: Last-Modified: Thu, 31 Dec 2026 11:31:50 GMT
+net-hello: got: Last-Modified: Thu, 31 Dec 2026 11:34:45 GMT
 net-hello: got: 
 net-hello: got: hello from host http server
 net-hello: done, 214 bytes

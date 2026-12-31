@@ -3,8 +3,8 @@ plainkernel: arm64 G4 (serial service, irq forwarding)
 boot exception level: 1
 frame allocator: initialized
   total pages: 32768
-  reserved pages (kernel): 2104
-  free pages: 30664
+  reserved pages (kernel): 2105
+  free pages: 30663
 frame allocator: selftest ok
 trap vector: installed
   sctlr_el1.M = 1
@@ -23,14 +23,14 @@ task: created B (slot 1, entry 0x8000000000)
 tasks: created 2 user tasks
 tasks: switching to user mode
 user A: hello
-user B: hello
+user A: hello
 user A: hello
 user B: hello
 user B: hello
-user A: hello
 user A: exit
+user B: hello
 user B: exit
-context switches: 13
+context switches: 9
 all user tasks exited
 g2 ok
 task: created ipc-A (slot 0, entry 0x8000000000)
@@ -265,13 +265,13 @@ net-hello: got: HTTP/1.0 200 OK
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x35
 net-hello: got: Server: SimpleHTTP/0.6 Python/3.14.5
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x34
-net-hello: got: Date: Thu, 31 Dec 2026 11:32:00 GMT
+net-hello: got: Date: Thu, 31 Dec 2026 11:34:56 GMT
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x29
 net-hello: got: Content-type: text/plain
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x23
 net-hello: got: Content-Length: 28
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x3d
-net-hello: got: Last-Modified: Thu, 31 Dec 2026 11:31:50 GMT
+net-hello: got: Last-Modified: Thu, 31 Dec 2026 11:34:45 GMT
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x11
 net-hello: got: 
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x2c
@@ -285,3 +285,65 @@ linux: syscall 57 a0=0x3 a1=0x0 a2=0x0
 linux: syscall 215 a0=0x38000000 a1=0x1000 a2=0x0
 linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
 g13 ok
+task: created Linux task wget (slot 0, entry 0x28069e5c, sp 0x3efffdf0)
+g14: busybox wget started
+linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
+linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
+linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
+linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 226 a0=0x280bf000 a1=0x1000 a2=0x1
+linux: syscall 226 a0=0x200ec000 a1=0x4000 a2=0x1
+linux: syscall 174 a0=0x3effffce a1=0x2f a2=0x3effffcd
+linux: syscall 222 a0=0x0 a1=0x11000 a2=0x3
+linux: syscall 135 a0=0x1 a1=0x3efff9f0 a2=0x0
+linux: syscall 134 a0=0xe a1=0x3efff9d0 a2=0x3efff9f0
+linux: syscall 66 a0=0x2 a1=0x3efff890 a2=0x2
+Connecting to 10.0.2.2:18080 (10.0.2.2:18080)
+linux: syscall 103 a0=0x0 a1=0x3efffae0 a2=0x3efffb00
+linux: syscall 198 a0=0x2 a1=0x1 a2=0x0
+linux: syscall 203 a0=0x3 a1=0x200f0d54 a2=0x10
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 29 a0=0x3 a1=0x5413 a2=0x3efffb28
+linux: syscall 66 a0=0x3 a1=0x3efff6b0 a2=0x2
+linux: syscall 66 a0=0x3 a1=0x3efff6b0 a2=0x2
+linux: syscall 66 a0=0x3 a1=0x3efff6b0 a2=0x2
+linux: syscall 66 a0=0x3 a1=0x3efffa90 a2=0x1
+linux: syscall 66 a0=0x3 a1=0x3efffa90 a2=0x1
+linux: syscall 66 a0=0x3 a1=0x3efffa90 a2=0x1
+linux: syscall 103 a0=0x0 a1=0x3efffad0 a2=0x3efffaf0
+linux: syscall 63 a0=0x3 a1=0x38011120 a2=0x400
+linux: syscall 103 a0=0x0 a1=0x3efffab0 a2=0x3efffad0
+linux: syscall 103 a0=0x0 a1=0x3efffab0 a2=0x3efffad0
+linux: syscall 103 a0=0x0 a1=0x3efffab0 a2=0x3efffad0
+linux: syscall 103 a0=0x0 a1=0x3efffab0 a2=0x3efffad0
+linux: syscall 103 a0=0x0 a1=0x3efffab0 a2=0x3efffad0
+linux: syscall 103 a0=0x0 a1=0x3efffab0 a2=0x3efffad0
+linux: syscall 66 a0=0x2 a1=0x3efffa50 a2=0x1
+writing to stdout
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 215 a0=0x38012000 a1=0x1000 a2=0x0
+linux: syscall 113 a0=0x1 a1=0x3efffa78 a2=0x3efffa78
+linux: syscall 113 a0=0x1 a1=0x3efff9f8 a2=0x3efff9f8
+linux: syscall 25 a0=0x3 a1=0x3 a2=0x0
+linux: syscall 25 a0=0x3 a1=0x4 a2=0x20800
+linux: syscall 64 a0=0x1 a1=0x380000c0 a2=0x1c
+hello from host http server
+linux: syscall 25 a0=0x3 a1=0x3 a2=0xffffffff
+linux: syscall 113 a0=0x1 a1=0x3efff9f8 a2=0x3efff9f8
+linux: syscall 29 a0=0x2 a1=0x5413 a2=0x3efffa18
+linux: syscall 66 a0=0x2 a1=0x3efff760 a2=0x2
+-                    linux: syscall 66 a0=0x2 a1=0x3efff760 a2=0x2
+100% linux: syscall 29 a0=0x2 a1=0x5413 a2=0x3efff9b0
+linux: syscall 66 a0=0x2 a1=0x3efff730 a2=0x2
+|********************************| linux: syscall 66 a0=0x2 a1=0x3efff990 a2=0x1
+   28linux: syscall 66 a0=0x2 a1=0x3efff760 a2=0x2
+  0:00:00 ETAlinux: syscall 66 a0=0x2 a1=0x3efff9e0 a2=0x1
+
+linux: syscall 62 a0=0x1 a1=0x0 a2=0x1
+linux: syscall 66 a0=0x2 a1=0x3efffa50 a2=0x1
+written to stdout
+linux: syscall 57 a0=0x3 a1=0x0 a2=0x12
+linux: syscall 215 a0=0x38011000 a1=0x1000 a2=0x0
+linux: syscall 57 a0=0x1 a1=0x0 a2=0x0
+linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
+g14 ok

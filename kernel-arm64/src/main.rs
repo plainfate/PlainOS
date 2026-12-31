@@ -380,6 +380,25 @@ pub fn start_g13_phase() -> bool {
     true
 }
 
+/// G14 阶段：用 Alpine 官方 busybox 的 wget 走内核 TCP/IP 拉取宿主 HTTP 文件
+/// （验证“真正的发行版工具”能用我们的 socket，而不只是自写测试程序）。
+pub fn start_g14_phase() -> bool {
+    let _t = task::create_linux_task(
+        USER_BUSYBOX_DYN,
+        "wget",
+        &[
+            b"busybox",
+            b"wget",
+            b"-O",
+            b"-",
+            b"http://10.0.2.2:18080/hello.txt",
+        ],
+        G11_ENVP,
+    );
+    console::write_line("g14: busybox wget started");
+    true
+}
+
 /// G5 阶段：建端点、启动 memfs 和它的客户端。
 pub fn start_g5_phase() -> bool {
     use task::HandleKind;

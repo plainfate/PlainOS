@@ -63,7 +63,12 @@ for mark in "net: up, mac " "g13: net-hello started" \
             "hello from host http server" \
             "net-hello: done" \
             "net-hello: ok" \
-            "g13 ok"; do
+            "g13 ok" \
+            "g14: busybox wget started" \
+            "Connecting to 10.0.2.2:18080" \
+            "writing to stdout" \
+            "written to stdout" \
+            "g14 ok"; do
     if grep -qF "$mark" "$LOG"; then
         say "  [OK] $mark"
     else

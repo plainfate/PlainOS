@@ -534,7 +534,50 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             let fd = frame.regs[0] as i64;
             let iov = frame.regs[1] as usize;
             let iovcnt = frame.regs[2] as usize;
-            if fd != 1 && fd != 2 {
+            let fi0 = if fd >= 0 && fd < 16 {
+                task::task_at(cur).fd_file[fd as usize]
+            } else {
+                0xFF
+            };
+            if is_sock_fd(fi0) {
+                // busybox wget 用 writev 发 HTTP 请求：逐项写进 socket
+                if iovcnt > 16 {
+                    EINVAL
+                } else {
+                    let mut total = 0i64;
+                    let mut err = 0i64;
+                    for i in 0..iovcnt {
+                        let ent = iov + i * 16;
+                        let mut raw = [0u8; 16];
+                        if !check_buf(l0, ent, 16) || !copy_from_user(l0, ent, &mut raw) {
+                            err = EFAULT;
+                            break;
+                        }
+                        let base = u64::from_le_bytes([
+                            raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+                        ]) as usize;
+                        let len = u64::from_le_bytes([
+                            raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15],
+                        ]) as usize;
+                        if len == 0 {
+                            continue;
+                        }
+                        let r = sock_write(fi0, l0, base, len);
+                        if r < 0 {
+                            if total == 0 {
+                                err = r;
+                            }
+                            break;
+                        }
+                        total += r;
+                    }
+                    if err != 0 {
+                        err
+                    } else {
+                        total
+                    }
+                }
+            } else if fd != 1 && fd != 2 {
                 EBADF
             } else if iovcnt > 16 {
                 EINVAL
@@ -802,7 +845,32 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                 EBADF
             }
         }
-        29 => ENOTTY, // ioctl
+        29 => {
+            // ioctl：socket 上的调用（如 TIOCGWINSZ）当成功，其它返回 ENOTTY
+            let fd = frame.regs[0] as i64;
+            let fi = if fd >= 3 && fd < 16 {
+                task::task_at(cur).fd_file[fd as usize]
+            } else {
+                0xFF
+            };
+            if is_sock_fd(fi) {
+                0
+            } else {
+                ENOTTY
+            }
+        }
+        103 => {
+            // setitimer：wget 用它做超时。返回成功（没有真正的信号定时器）。
+            0
+        }
+        102 => {
+            // getitimer：返回一个“未启用”的 itimerval（全 0）
+            let ptr = frame.regs[1] as usize;
+            if ptr != 0 && check_buf_writable(l0, ptr, 32) {
+                write_user(l0, ptr, &[0u8; 32]);
+            }
+            0
+        }
         198 => {
             // socket(domain, type, protocol)：目前只支持 AF_INET + SOCK_STREAM
             let domain = frame.regs[0] as i64;
