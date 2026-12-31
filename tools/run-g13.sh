@@ -85,6 +85,7 @@ for mark in "net: up, mac " "g13: net-hello started" \
             "OK: 836 KiB in 2 packages" \
             "g18 ok" \
             "g19: verify installed files started" \
+            "https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/main" \
             "libz.so.1.4" \
             "g19 ok"; do
     if grep -qF "$mark" "$LOG"; then
@@ -113,7 +114,7 @@ else
 fi
 
 say "--- 反向检查 ---"
-for bad in "kernel panic" "FAILED" "net-hello: connect failed" "net-hello: read failed" "net: connect error" "user task fault"; do
+for bad in "kernel panic" "FAILED" "net-hello: connect failed" "net-hello: read failed" "net: connect error" "user task fault" "certificate not trusted" "UNTRUSTED" "untrusted repository"; do
     if grep -qF "$bad" "$LOG"; then
         say "  [意外出现] $bad"
         fail=1

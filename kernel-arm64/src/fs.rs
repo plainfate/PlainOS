@@ -119,6 +119,17 @@ pub const DIRENTS: &[DirEnt] = &[
     DirEnt { parent: "/etc", name: "ld-musl-aarch64.path", is_dir: false },
     DirEnt { parent: "/proc", name: "self", is_dir: true },
     DirEnt { parent: "/proc/self", name: "exe", is_dir: false },
+    DirEnt { parent: "/etc", name: "apk", is_dir: true },
+    DirEnt { parent: "/etc", name: "ssl", is_dir: true },
+    DirEnt { parent: "/etc/apk", name: "repositories", is_dir: false },
+    DirEnt { parent: "/etc/apk", name: "keys", is_dir: true },
+    DirEnt { parent: "/etc/ssl", name: "certs", is_dir: true },
+    DirEnt { parent: "/etc/ssl", name: "cert.pem", is_dir: false },
+    DirEnt { parent: "/etc/ssl/certs", name: "ca-certificates.crt", is_dir: false },
+    DirEnt { parent: "/", name: "sbin", is_dir: true },
+    DirEnt { parent: "/sbin", name: "apk", is_dir: false },
+    DirEnt { parent: "/etc/apk/keys", name: "alpine-devel@lists.alpinelinux.org-616ae350.rsa.pub", is_dir: false },
+    DirEnt { parent: "/etc/apk/keys", name: "alpine-devel@lists.alpinelinux.org-58199dcc.rsa.pub", is_dir: false },
 ];
 
 /// 这个路径是不是目录（"/"、"/bin"、"/lib"、"/etc"、"/proc"、"/proc/self" 或任何 DirEnt 的 parent）。

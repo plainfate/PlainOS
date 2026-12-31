@@ -242,7 +242,7 @@ pub fn start_g18_phase() -> bool {
     let _t = task::create_linux_task(
         USER_APK_STATIC,
         "apk",
-        &[b"apk", b"add", b"--allow-untrusted", b"--no-cache", b"zlib"],
+        &[b"apk", b"add", b"--no-cache", b"zlib"],
         G11_ENVP,
     );
     console::write_line("g18: apk add zlib started");
@@ -258,13 +258,20 @@ pub fn start_g19_phase() -> bool {
             b"busybox",
             b"sh",
             b"-c",
-            b"ls /usr/lib; echo ---; grep -c zlib /lib/apk/db/installed",
+            b"cat /etc/apk/repositories; echo ---; ls /usr/lib; grep -c zlib /lib/apk/db/installed",
         ],
         G11_ENVP,
     );
     console::write_line("g19: verify installed files started");
     true
 }
+
+/// G20：apk 签名校验用的公钥（alpine-keys 2.6-r0）与 CA 证书（ca-certificates-bundle）。
+static APK_KEY_616AE350: &[u8] =
+    include_bytes!("../../vendor/apk-keys/alpine-devel@lists.alpinelinux.org-616ae350.rsa.pub");
+static APK_KEY_58199DCC: &[u8] =
+    include_bytes!("../../vendor/apk-keys/alpine-devel@lists.alpinelinux.org-58199dcc.rsa.pub");
+static CA_BUNDLE: &[u8] = include_bytes!("../../vendor/ca-certificates.crt");
 
 /// G11：注册内嵌只读文件表（给动态链接器/程序用）。
 fn init_g11_fs() {
@@ -277,7 +284,23 @@ fn init_g11_fs() {
         fs::FileEntry { path: "/etc/hosts", data: b"127.0.0.1 localhost\n10.0.2.2 host\n" },
         fs::FileEntry {
             path: "/etc/apk/repositories",
-            data: b"http://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/main\n",
+            data: b"https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/main\n",
+        },
+        fs::FileEntry {
+            path: "/etc/apk/keys/alpine-devel@lists.alpinelinux.org-616ae350.rsa.pub",
+            data: APK_KEY_616AE350,
+        },
+        fs::FileEntry {
+            path: "/etc/apk/keys/alpine-devel@lists.alpinelinux.org-58199dcc.rsa.pub",
+            data: APK_KEY_58199DCC,
+        },
+        fs::FileEntry {
+            path: "/etc/ssl/certs/ca-certificates.crt",
+            data: CA_BUNDLE,
+        },
+        fs::FileEntry {
+            path: "/etc/ssl/cert.pem",
+            data: CA_BUNDLE,
         },
         fs::FileEntry { path: "/sbin/apk", data: USER_APK_STATIC },
         fs::FileEntry { path: "/bin/apk", data: USER_APK_STATIC },

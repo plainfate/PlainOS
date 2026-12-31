@@ -188,8 +188,8 @@ fn write_stat(l0: usize, buf: usize, mode: u32, size: u64) {
 const DIR_PATHS: &[&[u8]] = &[
     b"/", b"/bin", b"/dev", b"/etc", b"/lib", b"/proc", b"/proc/self",
     b"/tmp", b"/usr", b"/usr/bin", b"/usr/lib", b"/usr/share", b"/usr/share/apk",
-    b"/var", b"/var/cache", b"/var/cache/apk", b"/etc/apk", b"/lib/apk",
-    b"/lib/apk/db", b"/usr/share/apk/keys",
+    b"/var", b"/var/cache", b"/var/cache/apk", b"/etc/apk", b"/etc/apk/keys",
+    b"/etc/ssl", b"/etc/ssl/certs", b"/lib/apk", b"/lib/apk/db", b"/usr/share/apk/keys",
 ];
 
 fn dir_index(path: &[u8]) -> Option<usize> {
@@ -2042,11 +2042,12 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             if !check_buf_writable(l0, ts, 16) {
                 EFAULT
             } else {
+                // CLOCK_REALTIME(0)：墙上时间 = 单调钟 + 固定基准（2026-12-31 00:00:00 UTC 起的毫秒）。
+                // 其他时钟（CLOCK_MONOTONIC=1 等）：只给单调毫秒。
                 let nsec = if frame.regs[0] as i64 == 0 {
-                    crate::net::now_ms() * 1_000_000
+                    (1_798_675_200_000u64 + crate::net::now_ms()) * 1_000_000
                 } else {
-                    // 实时钟：用单调钟加一个固定偏移（2026-01-01 00:00:00 UTC 起的毫秒）
-                    (1_767_225_600_000u64 + crate::net::now_ms()) * 1_000_000
+                    crate::net::now_ms() * 1_000_000
                 };
                 write_u64_user(l0, ts, nsec / 1_000_000_000);
                 write_u64_user(l0, ts + 8, nsec % 1_000_000_000);
