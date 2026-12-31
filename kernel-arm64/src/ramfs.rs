@@ -119,10 +119,20 @@ pub fn init() {
     *state() = (NIL, 0);
     for d in [
         "/", "/bin", "/dev", "/etc", "/lib", "/proc", "/tmp", "/usr", "/var",
-        "/etc/apk", "/lib/apk", "/lib/apk/db", "/var/cache", "/var/cache/apk",
+        "/etc/apk", "/etc/apk/keys", "/lib/apk", "/lib/apk/db", "/var/cache", "/var/cache/apk",
+        "/var/log", "/var/lib",
         "/usr/bin", "/usr/lib", "/usr/share", "/usr/share/apk",
     ] {
         mkdir(d.as_bytes());
+    }
+    // apk 要读的数据库文件：先建空文件，让 apk 自己往里写
+    for f in ["/lib/apk/db/installed", "/etc/apk/world"] {
+        if let Some(i) = create(f.as_bytes(), 0o644) {
+            let _ = i;
+        }
+    }
+    if let Some(i) = create(b"/etc/apk/arch", 0o644) {
+        write(i, 0, b"aarch64\n");
     }
 }
 
@@ -201,11 +211,13 @@ pub fn find(path: &[u8]) -> Option<usize> {
         // 拼出目标：绝对路径直接用，相对路径相对当前目录
         let tgt = &e.target[..e.tlen as usize];
         let mut buf = [0u8; PATH_MAX];
+        let blen;
         if !tgt.is_empty() && tgt[0] == b'/' {
             if tgt.len() > PATH_MAX {
                 return None;
             }
             buf[..tgt.len()].copy_from_slice(tgt);
+            blen = tgt.len();
         } else {
             // 目录部分
             let mut slash = 0usize;
@@ -219,9 +231,16 @@ pub fn find(path: &[u8]) -> Option<usize> {
             }
             buf[..slash + 1].copy_from_slice(&cur[..slash + 1]);
             buf[slash + 1..slash + 1 + tgt.len()].copy_from_slice(tgt);
+            blen = slash + 1 + tgt.len();
         }
         let mut norm = [0u8; PATH_MAX];
-        let n = normalize(&buf, &mut norm)?;
+        // 注意：只规范化有效的 blen 字节，不能把缓冲尾部的 0 当成路径的一部分
+        let n = match normalize(&buf[..blen], &mut norm) {
+            Some(n) => n,
+            None => {
+                return None;
+            }
+        };
         cur[..n].copy_from_slice(&norm[..n]);
         cur_len = n;
     }
@@ -382,8 +401,19 @@ pub fn rename(old: &[u8], new: &[u8]) -> i64 {
         Some(i) => i,
         None => return -2,
     };
-    if find_raw(new).is_some() {
-        return -17;
+    if let Some(ti) = find_raw(new) {
+        if ti == i {
+            return 0; // 自己改自己名字：不用动
+        }
+        // 目标已存在：文件覆盖（先删掉旧的），目录不覆盖
+        if entries()[ti].kind == Kind::Dir {
+            return -21; // EISDIR
+        }
+        let e = &mut entries()[ti];
+        if e.kind == Kind::File {
+            free_chain(e.first);
+        }
+        *e = EMPTY;
     }
     if !parent_exists(new) {
         return -2;

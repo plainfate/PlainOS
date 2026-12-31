@@ -118,7 +118,7 @@ pub struct Task {
     pub linux_mmap_next: usize,
     /// G11：Linux 任务的 fd 表（最多 16 个 fd）。0xFF = 未使用；0/1/2 = 标准输入输出。
     pub fd_file: [u8; 16],
-    /// G16：每个 fd 的打开标志（只记 O_APPEND 用：0 = 无，1 = 追加）
+    /// G16：每个 fd 的打开标志（bit0 = O_APPEND，bit1 = 非阻塞）
     pub fd_flags: [u8; 16],
     pub fd_pos: [usize; 16],
     /// G11：父任务槽位（fork 用；usize::MAX = 没有父任务）。
@@ -885,6 +885,39 @@ fn finish() -> bool {
     if phase == 14 {
         console::write_line("g16 ok");
         PHASE.store(15, Ordering::Relaxed);
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        SWITCHES.store(0, Ordering::Relaxed);
+        if crate::start_g17_phase() {
+            return true;
+        }
+        console::write_line("g17 phase start FAILED");
+        console::exit_failure(1);
+    }
+    if phase == 15 {
+        console::write_line("g17 ok");
+        PHASE.store(16, Ordering::Relaxed);
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        SWITCHES.store(0, Ordering::Relaxed);
+        if crate::start_g18_phase() {
+            return true;
+        }
+        console::write_line("g18 phase start FAILED");
+        console::exit_failure(1);
+    }
+    if phase == 16 {
+        console::write_line("g18 ok");
+        PHASE.store(17, Ordering::Relaxed);
+        CURRENT.store(usize::MAX, Ordering::Relaxed);
+        SWITCHES.store(0, Ordering::Relaxed);
+        if crate::start_g19_phase() {
+            return true;
+        }
+        console::write_line("g19 phase start FAILED");
+        console::exit_failure(1);
+    }
+    if phase == 17 {
+        console::write_line("g19 ok");
+        PHASE.store(18, Ordering::Relaxed);
     }
     console::exit_success();
 }

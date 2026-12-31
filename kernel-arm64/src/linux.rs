@@ -118,6 +118,52 @@ fn read_user_path(l0: usize, ptr: usize, out: &mut [u8; 256]) -> Option<usize> {
 }
 
 /// 分配一个 fd（3..16）。
+/// G16：读用户路径并规范化成绝对路径（返回规范化缓冲和长度）。
+fn read_path_abs(l0: usize, ptr: usize) -> Option<([u8; 96], usize)> {
+    let mut path = [0u8; 256];
+    let n = read_user_path(l0, ptr, &mut path)?;
+    let mut norm = [0u8; 96];
+    let m = crate::ramfs::normalize(&path[..n], &mut norm)?;
+    Some((norm, m))
+}
+
+/// G16：读用户路径并规范化成绝对路径，支持相对路径（相对 `dirfd`；AT_FDCWD=-100 当 "/"）。
+/// apk 解包时大量使用相对路径（相对已打开的目录 fd）。
+fn read_path_at(l0: usize, dirfd: i64, ptr: usize) -> Option<([u8; 96], usize)> {
+    let mut path = [0u8; 256];
+    let n = read_user_path(l0, ptr, &mut path)?;
+    let mut full = [0u8; 256];
+    let flen;
+    if n > 0 && path[0] == b'/' {
+        full[..n].copy_from_slice(&path[..n]);
+        flen = n;
+    } else {
+        let base: &[u8] = if dirfd == -100 {
+            b"/"
+        } else if dirfd >= 3 && dirfd < 16 {
+            let dfi = task::task_at(task::current_slot()).fd_file[dirfd as usize];
+            if is_dir_fd(dfi) {
+                dir_path(dfi).unwrap_or(b"/")
+            } else {
+                b"/"
+            }
+        } else {
+            b"/"
+        };
+        let need = base.len() + 1 + n;
+        if need > full.len() {
+            return None;
+        }
+        full[..base.len()].copy_from_slice(base);
+        full[base.len()] = b'/';
+        full[base.len() + 1..need].copy_from_slice(&path[..n]);
+        flen = need;
+    }
+    let mut norm = [0u8; 96];
+    let m = crate::ramfs::normalize(&full[..flen], &mut norm)?;
+    Some((norm, m))
+}
+
 fn fd_alloc(t: &mut task::Task) -> Option<usize> {
     for fd in 3..16usize {
         if t.fd_file[fd] == 0xFF {
@@ -265,8 +311,9 @@ fn sock_write(fi: u8, l0: usize, buf: usize, len: usize) -> i64 {
 }
 
 /// G16：写可写 ramfs 文件（处理 O_APPEND 和文件位置）。
+/// 注意：不能限制 len 的大小——apk 解包时是整块写大文件的（几百 KB）。
 fn ramfs_write(fi: u8, cur: usize, l0: usize, buf: usize, len: usize, fd: usize) -> i64 {
-    if len > 65536 || !check_buf(l0, buf, len) {
+    if !check_buf(l0, buf, len) {
         return EFAULT;
     }
     let idx = (fi - RAMFS_FD_BASE) as usize;
@@ -324,8 +371,8 @@ fn sock_write_to(fi: u8, l0: usize, buf: usize, len: usize, ip: [u8; 4], port: u
     total as i64
 }
 
-/// G11：socket 读（从 net::tcp_recv 拿到数据，再写进用户缓冲）。
-fn sock_read(fi: u8, l0: usize, buf: usize, len: usize) -> i64 {
+/// G11：socket 读（从 net::tcp_recv 拿到数据，再写进用户缓冲）。`nb` = 非阻塞。
+fn sock_read(fi: u8, l0: usize, buf: usize, len: usize, nb: bool) -> i64 {
     if len == 0 {
         return 0;
     }
@@ -334,7 +381,11 @@ fn sock_read(fi: u8, l0: usize, buf: usize, len: usize) -> i64 {
     }
     let n = core::cmp::min(len, 1024);
     let mut tmp = [0u8; 1024];
-    let r = crate::net::sock_recv(fi, &mut tmp[..n]);
+    let r = if nb {
+        crate::net::sock_recv_nb(fi, &mut tmp[..n])
+    } else {
+        crate::net::sock_recv(fi, &mut tmp[..n])
+    };
     if r > 0 {
         write_user(l0, buf, &tmp[..r as usize]);
     }
@@ -623,7 +674,8 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             let len = frame.regs[2] as usize;
             let pipe_fi = if fd >= 0 && fd < 16 { task::task_at(cur).fd_file[fd as usize] } else { 0xFF };
             if is_sock_fd(pipe_fi) {
-                sock_read(pipe_fi, l0, buf, len)
+                let nb = fd >= 3 && fd < 16 && (task::task_at(cur).fd_flags[fd as usize] & 2) != 0;
+                sock_read(pipe_fi, l0, buf, len, nb)
             } else if is_pipe_fd(pipe_fi) && (pipe_fi & 1) == 0 {
                 // 管道读端
                 if !check_buf_writable(l0, buf, len) {
@@ -955,6 +1007,27 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                 }
             }
         }
+        23 => {
+            // dup(oldfd)：找一个空 fd 复制过去
+            let old = frame.regs[0] as i64;
+            if old < 0 || old >= 16 {
+                EBADF
+            } else {
+                let t = task::task_at(cur);
+                let fi = t.fd_file[old as usize];
+                let pos = t.fd_pos[old as usize];
+                let fl = t.fd_flags[old as usize];
+                match fd_alloc(t) {
+                    Some(fd) => {
+                        t.fd_file[fd] = fi;
+                        t.fd_pos[fd] = pos;
+                        t.fd_flags[fd] = fl;
+                        fd as i64
+                    }
+                    None => ENOMEM,
+                }
+            }
+        }
         24 => {
             // dup3(oldfd, newfd, flags)
             let oldfd = frame.regs[0] as i64;
@@ -1101,10 +1174,11 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                         }
                     }
                     // 3) O_CREAT：在 ramfs 里新建
+                    // （走到这里说明 ramfs 和只读层都没有这个路径，所以 O_EXCL 也应当创建成功）
                     if o_creat {
                         if o_excl {
-                            frame.regs[0] = (-17i64) as u64; // EEXIST
-                            return false;
+                            // 目标确实不存在：允许创建（真正“已存在”的情况在前面已经返回了）
+                            let _ = o_excl;
                         }
                         match crate::ramfs::create(np, mode as u16) {
                             Some(ri) => match fd_alloc(t) {
@@ -1156,12 +1230,27 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             }
         }
         25 => {
-            // fcntl(fd, cmd, arg)：0/1/2 或已打开的文件 fd 都算有效
+            // fcntl(fd, cmd, arg)：F_GETFL=3 / F_SETFL=4 支持 O_NONBLOCK，其余当成功
             let fd = frame.regs[0] as i64;
+            let cmd = frame.regs[1] as usize;
+            let arg = frame.regs[2] as usize;
             if (0..=2).contains(&fd) {
                 0
             } else if fd >= 3 && fd < 16 && task::task_at(cur).fd_file[fd as usize] != 0xFF {
-                0
+                let t = task::task_at(cur);
+                if cmd == 3 {
+                    let nb = t.fd_flags[fd as usize] & 2 != 0;
+                    2 | if nb { 0x800 } else { 0 }
+                } else if cmd == 4 {
+                    if arg & 0x800 != 0 {
+                        t.fd_flags[fd as usize] |= 2;
+                    } else {
+                        t.fd_flags[fd as usize] &= !2;
+                    }
+                    0
+                } else {
+                    0
+                }
             } else {
                 EBADF
             }
@@ -1217,6 +1306,8 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                         } else {
                             t.fd_file[fd as usize] = fi;
                             t.fd_pos[fd as usize] = 0;
+                            // SOCK_NONBLOCK = 0x800，SOCK_CLOEXEC = 0x80000
+                            t.fd_flags[fd as usize] = if stype & 0x800 != 0 { 2 } else { 0 };
                             fd
                         }
                     }
@@ -1281,7 +1372,8 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             if !is_sock_fd(fi) {
                 ENOTSOCK
             } else {
-                let r = sock_read(fi, l0, buf, len);
+                let nb = fd >= 3 && fd < 16 && (task::task_at(cur).fd_flags[fd as usize] & 2) != 0;
+                let r = sock_read(fi, l0, buf, len, nb);
                 if r >= 0 && src != 0 && srclenp != 0 && check_buf_writable(l0, src, 16) {
                     let (a, b, c, d, port) = crate::net::udp_last_src(fi);
                     let mut sa = [0u8; 16];
@@ -1375,9 +1467,114 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             // listen / accept / accept4 / socketpair：暂不支持
             EOPNOTSUPP
         }
-        211 | 212 => {
-            // sendmsg / recvmsg：暂不支持（wget 用不到）
-            EOPNOTSUPP
+        211 => {
+            // sendmsg(fd, msg, flags)：把 iovec 里的数据发出去（控制消息忽略）
+            let fd = frame.regs[0] as i64;
+            let msg = frame.regs[1] as usize;
+            let fi = if fd >= 3 && fd < 16 {
+                task::task_at(cur).fd_file[fd as usize]
+            } else {
+                0xFF
+            };
+            if !is_sock_fd(fi) {
+                ENOTSOCK
+            } else if !check_buf(l0, msg, 56) {
+                EFAULT
+            } else {
+                let mut m = [0u8; 56];
+                if !copy_from_user(l0, msg, &mut m) {
+                    EFAULT
+                } else {
+                    let iov = u64::from_le_bytes([m[16], m[17], m[18], m[19], m[20], m[21], m[22], m[23]]) as usize;
+                    let iovlen = u64::from_le_bytes([m[24], m[25], m[26], m[27], m[28], m[29], m[30], m[31]]) as usize;
+                    let mut total = 0i64;
+                    let mut err = 0i64;
+                    let mut cnt = 0usize;
+                    for i in 0..iovlen.min(16) {
+                        let mut raw = [0u8; 16];
+                        if !check_buf(l0, iov + i * 16, 16) || !copy_from_user(l0, iov + i * 16, &mut raw) {
+                            err = EFAULT;
+                            break;
+                        }
+                        let base = u64::from_le_bytes([raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]]) as usize;
+                        let len = u64::from_le_bytes([raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15]]) as usize;
+                        if len == 0 {
+                            continue;
+                        }
+                        let r = sock_write(fi, l0, base, len);
+                        if r < 0 {
+                            if total == 0 {
+                                err = r;
+                            }
+                            break;
+                        }
+                        total += r;
+                        cnt += 1;
+                    }
+                    let _ = cnt;
+                    if err != 0 {
+                        err
+                    } else {
+                        total
+                    }
+                }
+            }
+        }
+        212 => {
+            // recvmsg(fd, msg, flags)：读进 iovec（只用第一段），回填 name/namelen
+            let fd = frame.regs[0] as i64;
+            let msg = frame.regs[1] as usize;
+            let fi = if fd >= 3 && fd < 16 {
+                task::task_at(cur).fd_file[fd as usize]
+            } else {
+                0xFF
+            };
+            if !is_sock_fd(fi) {
+                ENOTSOCK
+            } else if !check_buf_writable(l0, msg, 56) {
+                EFAULT
+            } else {
+                let mut m = [0u8; 56];
+                if !copy_from_user(l0, msg, &mut m) {
+                    EFAULT
+                } else {
+                    let name = u64::from_le_bytes([m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7]]) as usize;
+                    let namelen = u32::from_le_bytes([m[8], m[9], m[10], m[11]]) as usize;
+                    let iov = u64::from_le_bytes([m[16], m[17], m[18], m[19], m[20], m[21], m[22], m[23]]) as usize;
+                    let iovlen = u64::from_le_bytes([m[24], m[25], m[26], m[27], m[28], m[29], m[30], m[31]]) as usize;
+                    let mut raw = [0u8; 16];
+                    if iovlen == 0 || !check_buf(l0, iov, 16) || !copy_from_user(l0, iov, &mut raw) {
+                        EFAULT
+                    } else {
+                        let base = u64::from_le_bytes([raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]]) as usize;
+                        let len = u64::from_le_bytes([raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15]]) as usize;
+                        let nb = fd >= 3 && fd < 16 && (task::task_at(cur).fd_flags[fd as usize] & 2) != 0;
+                        let r = sock_read(fi, l0, base, len, nb);
+                        if r >= 0 {
+                            if name != 0 && namelen >= 16 && check_buf_writable(l0, name, 16) {
+                                let (a, b, c, d, port) = crate::net::udp_last_src(fi);
+                                let mut sa = [0u8; 16];
+                                sa[0] = 2;
+                                sa[2] = (port >> 8) as u8;
+                                sa[3] = (port & 0xff) as u8;
+                                sa[4] = a;
+                                sa[5] = b;
+                                sa[6] = c;
+                                sa[7] = d;
+                                write_user(l0, name, &sa);
+                                write_user(l0, msg + 8, &16u32.to_le_bytes());
+                            }
+                            // msg_flags 清零
+                            write_user(l0, msg + 48, &0u32.to_le_bytes());
+                        }
+                        r
+                    }
+                }
+            }
+        }
+        213 => {
+            // madvise：忽略
+            0
         }
         73 => {
             // ppoll(fds, nfds, timeout, sigmask, sigsetsize)：真正等待 socket/管道就绪。
@@ -1414,7 +1611,9 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                             break;
                         }
                         let fd = i32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as i64;
-                        let rev = pollfd_ready(cur, fd);
+                        let events = u16::from_le_bytes([raw[4], raw[5]]);
+                        // 只报告调用方关心的事件（外加错误/挂断）
+                        let rev = pollfd_ready(cur, fd) & (events | 0x30);
                         write_user(l0, fds + i * 8 + 6, &rev.to_le_bytes());
                         if rev != 0 {
                             ready += 1;
@@ -1499,21 +1698,25 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             } else {
                 let mut path = [0u8; 256];
                 let n = read_user_path(l0, path_ptr, &mut path).unwrap_or(0);
-                let mut norm = [0u8; 96];
-                if n > 0 {
-                    if let Some(nn) = crate::ramfs::normalize(&path[..n], &mut norm) {
-                        if let Some(ri) = crate::ramfs::find(&norm[..nn]) {
-                            if let Some((kind, size, mode)) = crate::ramfs::stat(ri) {
-                                let m = match kind {
-                                    crate::ramfs::Kind::Dir => 0o040000 | mode as u32,
-                                    crate::ramfs::Kind::Symlink => 0o120000 | mode as u32,
-                                    _ => 0o100000 | mode as u32,
-                                };
-                                write_stat(l0, buf, m, size as u64);
-                                frame.regs[0] = 0;
-                                return false;
-                            }
+                // G16：先按（可能相对的）路径在 ramfs 里查（会跟随符号链接）
+                if let Some((norm, nn)) = read_path_at(l0, dirfd, path_ptr) {
+                    if let Some(ri) = crate::ramfs::find(&norm[..nn]) {
+                        if let Some((kind, size, mode)) = crate::ramfs::stat(ri) {
+                            let m = match kind {
+                                crate::ramfs::Kind::Dir => 0o040000 | mode as u32,
+                                crate::ramfs::Kind::Symlink => 0o120000 | mode as u32,
+                                _ => 0o100000 | mode as u32,
+                            };
+                            write_stat(l0, buf, m, size as u64);
+                            frame.regs[0] = 0;
+                            return false;
                         }
+                    }
+                    // 目录（ramfs 或只读层）
+                    if crate::ramfs::is_dir(&norm[..nn]) || fs::is_dir(&norm[..nn]) {
+                        write_stat(l0, buf, 0o040755, 0);
+                        frame.regs[0] = 0;
+                        return false;
                     }
                 }
                 let f = if n == 0 && dirfd >= 3 && dirfd < 16 {
@@ -1624,6 +1827,166 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                 }
             }
         }
+        48 => {
+            // faccessat(dirfd, path, mode, flags)：文件存在就当可访问（root 什么都能读）
+            let path_ptr = frame.regs[1] as usize;
+            let mut path = [0u8; 256];
+            match read_user_path(l0, path_ptr, &mut path) {
+                Some(n) => {
+                    let p = &path[..n];
+                    let mut norm = [0u8; 96];
+                    if let Some(nn) = crate::ramfs::normalize(p, &mut norm) {
+                        if crate::ramfs::find(&norm[..nn]).is_some()
+                            || fs::lookup(&norm[..nn]).is_some()
+                            || fs::is_dir(&norm[..nn])
+                            || crate::ramfs::is_dir(&norm[..nn])
+                        {
+                            0
+                        } else {
+                            ENOENT
+                        }
+                    } else {
+                        ENOENT
+                    }
+                }
+                None => EFAULT,
+            }
+        }
+        166 => {
+            // umask(mask)：记住新的 umask，返回旧的
+            static UMASK: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0o022);
+            let old = UMASK.swap(frame.regs[0] as u32 & 0o777, Ordering::Relaxed);
+            old as i64
+        }
+        32 => 0, // flock(fd, op)：单任务环境下当成功
+        44 => {
+            // fstatfs(fd, buf)：填一个 120 字节的 statfs（内存文件系统）
+            let buf = frame.regs[1] as usize;
+            if !check_buf_writable(l0, buf, 120) {
+                EFAULT
+            } else {
+                let mut st = [0u8; 120];
+                st[0..8].copy_from_slice(&0x0102_1997u64.to_le_bytes()); // f_type
+                st[8..16].copy_from_slice(&4096u64.to_le_bytes()); // f_bsize
+                st[16..24].copy_from_slice(&2048u64.to_le_bytes()); // f_blocks
+                st[24..32].copy_from_slice(&1024u64.to_le_bytes()); // f_bfree
+                st[32..40].copy_from_slice(&1024u64.to_le_bytes()); // f_bavail
+                st[40..48].copy_from_slice(&96u64.to_le_bytes()); // f_files
+                st[48..56].copy_from_slice(&64u64.to_le_bytes()); // f_ffree
+                st[64..72].copy_from_slice(&255u64.to_le_bytes()); // f_namelen
+                st[72..80].copy_from_slice(&4096u64.to_le_bytes()); // f_frsize
+                write_user(l0, buf, &st);
+                0
+            }
+        }
+        34 => {
+            // mkdirat(dirfd, path, mode)
+            let path_ptr = frame.regs[1] as usize;
+            let mode = frame.regs[2] as usize;
+            match read_path_at(l0, frame.regs[0] as i64, path_ptr) {
+                Some((norm, nn)) => {
+                    let p = &norm[..nn];
+                    if crate::ramfs::is_dir(p) {
+                        0
+                    } else if crate::ramfs::find_raw(p).is_some() {
+                        (-17i64) // EEXIST
+                    } else {
+                        let r = crate::ramfs::mkdir(p);
+                        if r == 0 {
+                            let _ = mode;
+                            0
+                        } else {
+                            r
+                        }
+                    }
+                }
+                None => EFAULT,
+            }
+        }
+        35 => {
+            // unlinkat(dirfd, path, flags)：flags & 0x200 = AT_REMOVEDIR
+            let path_ptr = frame.regs[1] as usize;
+            let flags = frame.regs[2] as usize;
+            match read_path_at(l0, frame.regs[0] as i64, path_ptr) {
+                Some((norm, nn)) => crate::ramfs::unlink(&norm[..nn], flags & 0x200 != 0),
+                None => EFAULT,
+            }
+        }
+        36 => {
+            // symlinkat(target, newdirfd, linkpath)
+            let tgt_ptr = frame.regs[0] as usize;
+            let path_ptr = frame.regs[2] as usize;
+            let mut tgt = [0u8; 256];
+            let tn = match read_user_path(l0, tgt_ptr, &mut tgt) {
+                Some(n) => n,
+                None => {
+                    frame.regs[0] = EFAULT as u64;
+                    return false;
+                }
+            };
+            match read_path_at(l0, frame.regs[1] as i64, path_ptr) {
+                Some((norm, nn)) => crate::ramfs::symlink(&tgt[..tn], &norm[..nn]),
+                None => EFAULT,
+            }
+        }
+        38 => {
+            // renameat(olddirfd, oldpath, newdirfd, newpath)
+            let old_ptr = frame.regs[1] as usize;
+            let new_ptr = frame.regs[3] as usize;
+            let old = match read_path_at(l0, frame.regs[0] as i64, old_ptr) {
+                Some(v) => v,
+                None => {
+                    frame.regs[0] = EFAULT as u64;
+                    return false;
+                }
+            };
+            let new = match read_path_at(l0, frame.regs[2] as i64, new_ptr) {
+                Some(v) => v,
+                None => {
+                    frame.regs[0] = EFAULT as u64;
+                    return false;
+                }
+            };
+            crate::ramfs::rename(&old.0[..old.1], &new.0[..new.1])
+        }
+        52 => 0, // fchmod(fd, mode)
+        55 => 0, // fchown(fd, uid, gid)
+        53 => 0, // fchmodat
+        54 => 0, // fchownat
+        88 => 0, // utimensat
+        45 => {
+            // truncate(path, length)
+            let path_ptr = frame.regs[0] as usize;
+            let len = frame.regs[1] as u32;
+            match read_path_at(l0, -100, path_ptr) {
+                Some((norm, nn)) => match crate::ramfs::find(&norm[..nn]) {
+                    Some(i) => {
+                        crate::ramfs::truncate(i, len);
+                        0
+                    }
+                    None => ENOENT,
+                },
+                None => EFAULT,
+            }
+        }
+        46 => {
+            // ftruncate(fd, length)
+            let fd = frame.regs[0] as i64;
+            let len = frame.regs[1] as u32;
+            let fi = if fd >= 3 && fd < 16 {
+                task::task_at(cur).fd_file[fd as usize]
+            } else {
+                0xFF
+            };
+            if is_ramfs_fd(fi) {
+                crate::ramfs::truncate((fi - RAMFS_FD_BASE) as usize, len);
+                0
+            } else if fi == 0xFF {
+                EBADF
+            } else {
+                0
+            }
+        }
         17 => ENOENT, // getcwd
 
         // ---- 任务生命周期 ----
@@ -1679,7 +2042,12 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             if !check_buf_writable(l0, ts, 16) {
                 EFAULT
             } else {
-                let nsec = crate::timer::ticks() * 10_000_000;
+                let nsec = if frame.regs[0] as i64 == 0 {
+                    crate::net::now_ms() * 1_000_000
+                } else {
+                    // 实时钟：用单调钟加一个固定偏移（2026-01-01 00:00:00 UTC 起的毫秒）
+                    (1_767_225_600_000u64 + crate::net::now_ms()) * 1_000_000
+                };
                 write_u64_user(l0, ts, nsec / 1_000_000_000);
                 write_u64_user(l0, ts + 8, nsec % 1_000_000_000);
                 0
@@ -1902,10 +2270,14 @@ fn sys_mmap(frame: &mut TrapFrame, cur: usize) -> i64 {
         None => return ENOMEM,
     };
     if base < 0x0800_0000 || end > 0x3f00_0000 {
+        console::write_bytes(b"mmap: out of range next=");
+        console::write_hex(base as u64);
+        console::write_bytes(b"\n");
         return ENOMEM;
     }
     let pages = len_aligned / 4096;
     if !ensure_free(pages) {
+        console::write_bytes(b"mmap: no free pages\n");
         return ENOMEM;
     }
     if !explicit {

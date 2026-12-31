@@ -309,6 +309,18 @@
 - [x] 踩坑：① 空 fd 标记 0xFF 也被 `>= 0xC0` 判成 socket → 导致 stdout 全丢，改为 0xC0..0xC7；② busybox wget 用 writev(66) 发请求，原来 writev 只支持 stdout → 加 socket 分支；③ wget 调 setitimer(103)，原来返回 ENOSYS
 - [ ] 还没做（apk 剩余）：**UDP + DNS**（/etc/resolv.conf、/etc/hosts）、**可写文件系统**（apk 要写 /etc/apk/world、/lib/apk/db/installed、/var/cache/apk、解包到 /usr）、**apk-tools 与依赖库**（libapk、libcrypto3、libssl3、libz、ca-certificates-bundle）、TLS（或走 http 镜像）
 
+### G17–G19：apk 联网装软件（2026-12-31 通过）
+
+- [x] **UDP + DNS**：`net.rs` 加 UDP socket（SOCK_DGRAM）；`/etc/resolv.conf`（nameserver 10.0.2.3）、`/etc/hosts`；`ppoll` 按 `events` 过滤 revents；非阻塞 socket（SOCK_NONBLOCK + fcntl F_GETFL/F_SETFL）；`recvmsg`/`sendmsg`；`clock_gettime` 改用 `CNTPCT_EL0`（原来用停摆的 tick 计数）。busybox `nslookup mirrors.tuna.tsinghua.edu.cn` → `101.6.15.130`
+- [x] **可写内存文件系统 `ramfs.rs`**：96 个条目（文件/目录/符号链接，全路径）、8 MiB 数据池（4 KiB 块链表）、`normalize`/`find`/`mkdir`/`create`/`symlink`/`readlink`/`unlink`/`rename`（可覆盖）/`truncate`/`read`/`write`/目录枚举；和只读内嵌层合并查找（ramfs 优先）。busybox shell `echo > /tmp/t.txt; cat; ls` 通过
+- [x] **apk-tools-static**（`vendor/apk.static`，5 MB，aarch64 static-PIE）嵌入 `/sbin/apk`、`/bin/apk`；`/etc/apk/repositories` = TUNA `http://.../v3.24/main`；`apk --version` → `apk-tools 3.0.15-r0, compiled for aarch64.`
+- [x] **`apk add zlib` 真装成功**（G18）：`(1/2) Installing musl (1.2.6-r5)`、`(2/2) Installing zlib (1.4-r0)`、`OK: 836 KiB in 2 packages`
+- [x] **G19 验证**：`ls /usr/lib` 看到 `libz.so.1`（符号链接）和 `libz.so.1.4`；`grep -c zlib /lib/apk/db/installed` = 3
+- [x] 新系统调用：`faccessat`、`umask`、`flock`、`fstatfs`、`dup`、`mkdirat`、`unlinkat`、`renameat`、`symlinkat`、`truncate`/`ftruncate`、`fchmodat`、`fchownat`、`utimensat`、`recvmsg`/`sendmsg`、`madvise`、`getitimer`/`setitimer`；`openat` 支持相对路径 + O_CREAT/O_EXCL/O_TRUNC/O_APPEND/O_DIRECTORY；`newfstatat`/`unlinkat`/`mkdirat`/`renameat`/`symlinkat`/`faccessat` 支持 dirfd 相对路径
+- [x] 踩坑：① 解包 `Bad address` → apk 用相对路径（dirfd），原路径解析只认绝对路径；② `File exists` → openat 的 O_CREAT|O_EXCL 分支无条件返回 EEXIST；③ 写数据库失败 → rename 不覆盖已存在目标；④ 符号链接解析失败 → `ramfs::find` 把整个 96 字节缓冲传给 normalize（尾部全是 0）；⑤ ppoll 不按 events 过滤导致 musl 死循环；⑥ `apk` 需要 `dup`、`flock`、`fstatfs`、`faccessat`、`umask`
+- [x] 验收：`tools/run-g13.sh`（G1–G19 全流程，QEMU 带 virtio-net，宿主起 HTTP 服务，走 TUNA http 镜像），日志 `logs/g13-qemu.log`、`logs/g13-run.log`；G1–G12 不回归；退出码 0
+- [ ] 说明：apk 目前走 **http** 镜像 + `--allow-untrusted`（跳过签名校验）；TLS（libcrypto3/libssl3）和公钥/签名校验还没做；ramfs 不持久化（重启清空）
+
 ### 发行镜像 PlainOS v0.01（可引导镜像已通过，2026-12-31）
 
 - [x] 探测：Alpine aarch64 仓库有 `grub`、`grub-efi`、`dosfstools`、`mtools`、`parted`；QEMU 自带 aarch64 UEFI 固件 `/usr/share/qemu/edk2-aarch64-code.fd`

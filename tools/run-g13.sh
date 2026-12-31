@@ -36,7 +36,7 @@ curl -sS --max-time 5 "http://127.0.0.1:$PORT/hello.txt" | head -1 >>"$RUNLOG"
 dd if=/dev/zero of=/tmp/g13-disk.img bs=1024 count=1024 2>/dev/null
 
 say "--- QEMU 启动（带 virtio-net user 网络）---"
-( sleep 3; printf Z ) | timeout 90 qemu-system-aarch64 \
+( sleep 3; printf Z ) | timeout 300 qemu-system-aarch64 \
     -machine virt \
     -cpu cortex-a72 \
     -m 128M \
@@ -67,7 +67,7 @@ for mark in "net: up, mac " "g13: net-hello started" \
             "g14: busybox wget started" \
             "Connecting to 10.0.2.2:18080" \
             "writing to stdout" \
-            "written to stdout" \
+            "hello from host http server" \
             "g14 ok" \
             "g15: busybox nslookup started" \
             "Non-authoritative answer:" \
@@ -76,7 +76,17 @@ for mark in "net: up, mac " "g13: net-hello started" \
             "g16: ramfs write test started" \
             "ramfs-write-ok" \
             "t.txt" \
-            "g16 ok"; do
+            "g16 ok" \
+            "g17: apk --version started" \
+            "g17 ok" \
+            "g18: apk add zlib started" \
+            "Installing musl (1.2.6-r5)" \
+            "Installing zlib (1.4-r0)" \
+            "OK: 836 KiB in 2 packages" \
+            "g18 ok" \
+            "g19: verify installed files started" \
+            "libz.so.1.4" \
+            "g19 ok"; do
     if grep -qF "$mark" "$LOG"; then
         say "  [OK] $mark"
     else

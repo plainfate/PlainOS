@@ -15,7 +15,7 @@ QEMU 退出码: 0
   [OK] g14: busybox wget started
   [OK] Connecting to 10.0.2.2:18080
   [OK] writing to stdout
-  [OK] written to stdout
+  [OK] hello from host http server
   [OK] g14 ok
   [OK] g15: busybox nslookup started
   [OK] Non-authoritative answer:
@@ -25,6 +25,16 @@ QEMU 退出码: 0
   [OK] ramfs-write-ok
   [OK] t.txt
   [OK] g16 ok
+  [OK] g17: apk --version started
+  [OK] g17 ok
+  [OK] g18: apk add zlib started
+  [OK] Installing musl (1.2.6-r5)
+  [OK] Installing zlib (1.4-r0)
+  [OK] OK: 836 KiB in 2 packages
+  [OK] g18 ok
+  [OK] g19: verify installed files started
+  [OK] libz.so.1.4
+  [OK] g19 ok
 --- 不回归：G1–G12 关键标记 ---
   [OK] hello world
   [OK] g2 ok
@@ -48,10 +58,10 @@ net-hello: connected
 net-hello: request sent
 net-hello: got: HTTP/1.0 200 OK
 net-hello: got: Server: SimpleHTTP/0.6 Python/3.14.5
-net-hello: got: Date: Thu, 31 Dec 2026 11:44:45 GMT
+net-hello: got: Date: Thu, 31 Dec 2026 12:54:57 GMT
 net-hello: got: Content-type: text/plain
 net-hello: got: Content-Length: 28
-net-hello: got: Last-Modified: Thu, 31 Dec 2026 11:44:34 GMT
+net-hello: got: Last-Modified: Thu, 31 Dec 2026 12:54:48 GMT
 net-hello: got: 
 net-hello: got: hello from host http server
 net-hello: done, 214 bytes

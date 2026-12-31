@@ -221,6 +221,51 @@ static USER_BUSYBOX_DYN: &[u8] = include_bytes!("../../vendor/busybox.dynamic");
 /// G11：Alpine 的 musl 动态链接器（ld-musl-aarch64.so.1，同时是 libc）。
 static LD_MUSL: &[u8] = include_bytes!("../../vendor/ld-musl-aarch64.so.1");
 
+/// G17：Alpine 官方 apk-tools-static（aarch64 静态链接，5 MB）。
+static USER_APK_STATIC: &[u8] = include_bytes!("../../vendor/apk.static");
+
+/// G17 阶段：运行 apk-tools-static 的 `--version`（先验证能启动，再谈联网装包）。
+pub fn start_g17_phase() -> bool {
+    let _t = task::create_linux_task(
+        USER_APK_STATIC,
+        "apk",
+        &[b"apk", b"--version"],
+        G11_ENVP,
+    );
+    console::write_line("g17: apk --version started");
+    true
+}
+
+/// G18 阶段：真正联网装软件 —— `apk add --allow-untrusted zlib`。
+/// （先跳过签名校验：/etc/apk/keys 还没放进去；仓库走 TUNA 的 http 镜像）
+pub fn start_g18_phase() -> bool {
+    let _t = task::create_linux_task(
+        USER_APK_STATIC,
+        "apk",
+        &[b"apk", b"add", b"--allow-untrusted", b"--no-cache", b"zlib"],
+        G11_ENVP,
+    );
+    console::write_line("g18: apk add zlib started");
+    true
+}
+
+/// G19 阶段：验证 apk 装好的文件真的在 —— 列 /usr/lib、看数据库里有没有 zlib。
+pub fn start_g19_phase() -> bool {
+    let _t = task::create_linux_task(
+        USER_BUSYBOX_DYN,
+        "verify",
+        &[
+            b"busybox",
+            b"sh",
+            b"-c",
+            b"ls /usr/lib; echo ---; grep -c zlib /lib/apk/db/installed",
+        ],
+        G11_ENVP,
+    );
+    console::write_line("g19: verify installed files started");
+    true
+}
+
 /// G11：注册内嵌只读文件表（给动态链接器/程序用）。
 fn init_g11_fs() {
     crate::ramfs::init();
@@ -230,6 +275,12 @@ fn init_g11_fs() {
         fs::FileEntry { path: "/etc/ld-musl-aarch64.path", data: b"/lib\n" },
         fs::FileEntry { path: "/etc/resolv.conf", data: b"nameserver 10.0.2.3\n" },
         fs::FileEntry { path: "/etc/hosts", data: b"127.0.0.1 localhost\n10.0.2.2 host\n" },
+        fs::FileEntry {
+            path: "/etc/apk/repositories",
+            data: b"http://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/main\n",
+        },
+        fs::FileEntry { path: "/sbin/apk", data: USER_APK_STATIC },
+        fs::FileEntry { path: "/bin/apk", data: USER_APK_STATIC },
         fs::FileEntry { path: "/bin/busybox", data: USER_BUSYBOX_DYN },
         fs::FileEntry { path: "/bin/ls", data: USER_BUSYBOX_DYN },
         fs::FileEntry { path: "/bin/cat", data: USER_BUSYBOX_DYN },

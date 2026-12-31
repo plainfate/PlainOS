@@ -619,6 +619,7 @@ pub fn udp_send_to(fi: u8, ip: [u8; 4], port: u16, data: &[u8]) -> i64 {
     {
         let sock = st.sockets.get_mut::<udp::Socket>(h);
         if let Err(_) = sock.send_slice(data, remote) {
+            console::write_line("net: udp send_slice failed");
             return EAGAIN_IO;
         }
     }
@@ -702,6 +703,60 @@ pub fn sock_send(fi: u8, data: &[u8]) -> i64 {
         tcp_send(fi, data)
     } else {
         udp_send(fi, data)
+    }
+}
+
+/// 非阻塞接收（musl 的 DNS 解析器用非阻塞 UDP + ppoll）：没有数据返回 -EAGAIN。
+pub fn sock_recv_nb(fi: u8, buf: &mut [u8]) -> i64 {
+    let (_, s) = match sock_of(fi) {
+        Some(v) => v,
+        None => return EBADF,
+    };
+    let h = match s.handle {
+        Some(h) => h,
+        None => return EBADF,
+    };
+    let st = match stack().as_mut() {
+        Some(st) => st,
+        None => return ENETUNREACH,
+    };
+    poll();
+    match s.kind {
+        SockKind::Udp => {
+            if !udp_ensure_bound(st, h) {
+                return EBADF;
+            }
+            let sock = st.sockets.get_mut::<udp::Socket>(h);
+            if sock.can_recv() {
+                match sock.recv_slice(buf) {
+                    Ok((n, meta)) => {
+                        let a = match meta.endpoint.addr {
+                            IpAddress::Ipv4(v4) => v4.octets(),
+                            _ => [0, 0, 0, 0],
+                        };
+                        if let Some(slot) = socks()[((fi - SOCK_FD_BASE) as usize)].as_mut() {
+                            slot.last_src = (a[0], a[1], a[2], a[3], meta.endpoint.port);
+                        }
+                        return n as i64;
+                    }
+                    Err(_) => {}
+                }
+            }
+            EAGAIN_IO
+        }
+        SockKind::Tcp => {
+            let sock = tcp_socket(st, h);
+            if sock.can_recv() {
+                match sock.recv_slice(buf) {
+                    Ok(n) if n > 0 => return n as i64,
+                    _ => {}
+                }
+            }
+            match sock.state() {
+                tcp::State::CloseWait | tcp::State::TimeWait | tcp::State::Closed | tcp::State::LastAck => 0,
+                _ => EAGAIN_IO,
+            }
+        }
     }
 }
 
