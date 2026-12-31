@@ -8,7 +8,7 @@
 - 新路线里程碑：**G 系列**（见 `docs/DEVELOPMENT.md` 第 15 章）。**G0–G10、G12 已完成并通过验收**；**G11 进行中（部分完成）**：busybox 动态链接、getdents64、fork/exec/wait4、管道都已跑通；线程/信号/apk 尚未做
 - 旧路线（RISC-V）M0、M1 已完成，保留为历史（见下）；旧 M2–M8 排期作废
 - 交接文档：`docs/HANDOFF.md`
-- **git 远程仓库（2026-12-31 用户提供，已推送）**：`origin` = `https://nas.plainfate.top:5246/admin/plain.git`（分支 `main`，已 `push -u`；首次给的无端口地址连不上，加了 `:5246` 才行）
+- **git 远程仓库（2026-12-31 晚用户要求）**：**不再往远程推，只留本地**。之前推过的 `origin` = `https://nas.plainfate.top:5246/admin/plain.git` 已从本地仓库移除（`git remote remove origin`）；用户打算删掉那个仓库
 - **新目标（2026-12-27 晚，用户确认）**：连续自动推进 G2–G12（去掉 x86_64 移植和图形界面，**做多核 SMP**），全部功能完成后做**第一个发行镜像 PlainOS v0.01**（arm64）。用户授权：每个里程碑做完直接汇报、**不用等确认**；验收用日志+命令，争取画面演示；遇到拿不准的可以再问（已问完两轮）。
   - 发行镜像要求：可引导磁盘镜像（raw + qcow2）+ ISO + tar 三种都要；UEFI 可引导；ESP + 自有简单 FS 分区；**持久化文件系统**（自己做 virtio-blk + 简单 FS）；**Linux 兼容层要能跑 apk 装软件**；shell：自写最小 shell + busybox 都要；Alpine 官方 aarch64 包（走国内镜像）；原生简单包管理（tar + 小清单）+ 兼容层跑 apk；面向公开；虚拟机能真实跑起来；安装程序暂不做；以后可能移植高通 410。
   - 其它：第三方 Rust crate 可以用；本地建 git 仓库（用户稍后给仓库链接；GitHub 目前打不开）；**每个子智能体用不同的模型**（work-g 下可选：hy4.1-flash、deepseek-v4.1-flash、glm-5.3-flash、kimi-k3.2-flash、minimax-m3.1-flash；用户禁用 DeepSeek-V4.1-Flash-China，待确认 deepseek-v4.1-flash 能否用）。

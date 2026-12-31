@@ -29,6 +29,10 @@ name = "plainmm"
 version = "0.1.0"
 
 [[package]]
+name = "uefi-loader"
+version = "0.1.0"
+
+[[package]]
 name = "user-hello-a"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,10 @@
+[package]
+name = "uefi-loader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PlainOS v0.01 的最小 UEFI 加载器：从 ESP 读 plainkernel.elf 并跳转"
+
+[[bin]]
+name = "uefi-loader"
+path = "src/main.rs"
