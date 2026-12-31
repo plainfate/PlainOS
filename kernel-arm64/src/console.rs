@@ -9,6 +9,21 @@ const UART_DR: usize = 0x00;
 /// 标志寄存器：TXFF = bit 5（发送 FIFO 满）。
 const UART_FR: usize = 0x18;
 const UART_FR_TXFF: u32 = 1 << 5;
+/// 标志寄存器：RXFE = bit 4（接收 FIFO 空）。
+const UART_FR_RXFE: u32 = 1 << 4;
+
+/// G22：从串口读一个字节（非阻塞）。没有数据返回 None。
+pub fn read_byte() -> Option<u8> {
+    // SAFETY: UART0_BASE 是 QEMU virt 的固定串口地址，读 MMIO 是合法的。
+    unsafe {
+        let fr = core::ptr::read_volatile((UART0_BASE + UART_FR) as *const u32);
+        if fr & UART_FR_RXFE != 0 {
+            None
+        } else {
+            Some((core::ptr::read_volatile((UART0_BASE + UART_DR) as *const u32) & 0xff) as u8)
+        }
+    }
+}
 
 /// 向 PL011 发送一个字节。
 ///

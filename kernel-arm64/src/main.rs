@@ -152,12 +152,42 @@ pub extern "C" fn kernel_main() -> ! {
 
     console::write_line("g1 ok");
 
+    // G22：发行镜像模式 —— 开机直接进 busybox shell（不跑 G1–G19 自测链）
+    if cfg!(feature = "shell") {
+        start_shell();
+    }
+
     // 7. G2：创建两个用户态任务，轮转调度它们（用户程序内嵌在核心里）
     task::init();
     ipc::init();
     let _a = task::create_user_task(USER_HELLO_A, "A");
     let _b = task::create_user_task(USER_HELLO_B, "B");
     console::write_line("tasks: created 2 user tasks");
+    task::start();
+}
+
+/// G22：是不是“发行镜像 shell 模式”（由 cargo feature `shell` 决定）。
+pub fn shell_mode() -> bool {
+    cfg!(feature = "shell")
+}
+
+/// G22：发行镜像的启动流程 —— 建文件系统、初始化网络、起 busybox shell。
+fn start_shell() -> ! {
+    task::init();
+    ipc::init();
+    heap::init();
+    init_g11_fs();
+    net::init();
+    console::write_line("");
+    console::write_line("PlainOS v0.01 (aarch64) - plainkernel");
+    console::write_line("type 'help' for busybox commands, 'exit' to shut down");
+    console::write_line("");
+    let _t = task::create_linux_task(
+        USER_BUSYBOX_DYN,
+        "shell",
+        &[b"busybox", b"sh"],
+        G11_ENVP,
+    );
     task::start();
 }
 

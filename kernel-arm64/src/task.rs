@@ -134,6 +134,9 @@ pub struct Task {
     /// G11：阻塞在管道读上时：用户缓冲区指针和长度（usize::MAX = 没在等）。
     pub pipe_wait_buf: usize,
     pub pipe_wait_len: usize,
+    /// G22：用户态线程指针寄存器 TPIDR_EL0（musl 的 TLS 用）。上下文切换时必须保存/恢复，
+    /// 否则 apk 之类的程序改了它，切回别的任务就会崩溃。
+    pub tpidr: u64,
 }
 
 impl Task {
@@ -172,6 +175,7 @@ impl Task {
         linux_wait_status_ptr: 0,
         pipe_wait_buf: usize::MAX,
         pipe_wait_len: 0,
+        tpidr: 0,
     };
 }
 
@@ -630,6 +634,24 @@ fn pick_next(start: usize) -> usize {
     usize::MAX
 }
 
+/// 读用户态线程指针寄存器 TPIDR_EL0。
+fn read_tpidr() -> u64 {
+    let v: u64;
+    // SAFETY: 读系统寄存器不影响内存。
+    unsafe {
+        core::arch::asm!("mrs {}, tpidr_el0", out(reg) v, options(nostack, nomem));
+    }
+    v
+}
+
+/// 写用户态线程指针寄存器 TPIDR_EL0。
+fn write_tpidr(v: u64) {
+    // SAFETY: 只影响 EL0 读到的线程指针，且我们只在切换任务时改它。
+    unsafe {
+        core::arch::asm!("msr tpidr_el0, {}", in(reg) v, options(nostack, nomem));
+    }
+}
+
 /// 调度：保存当前任务现场（kernel_sp），选下一个 Ready 任务，切换地址空间。
 /// 返回下一个任务要恢复的 TrapFrame 指针。
 pub fn schedule(current_frame: *mut TrapFrame) -> *mut TrapFrame {
@@ -637,6 +659,8 @@ pub fn schedule(current_frame: *mut TrapFrame) -> *mut TrapFrame {
     if cur0 != usize::MAX {
         let t = task_at(cur0);
         t.kernel_sp = current_frame as usize;
+        // G22：保存用户态线程指针（TPIDR_EL0），否则切到别的任务会带错 TLS
+        t.tpidr = read_tpidr();
         if t.state == TaskState::Running {
             t.state = TaskState::Ready;
         }
@@ -655,6 +679,8 @@ pub fn schedule(current_frame: *mut TrapFrame) -> *mut TrapFrame {
             CURRENT.store(next, Ordering::Relaxed);
             switch_address_space(task_at(next).l0);
             on_resume(next);
+            // G22：恢复这个任务的用户态线程指针（TPIDR_EL0）
+            write_tpidr(task_at(next).tpidr);
             return task_at(next).kernel_sp as *mut TrapFrame;
         }
 
@@ -720,6 +746,12 @@ pub fn on_resume(slot: usize) {
 
 /// 所有任务都退出后的收尾。返回 true 表示已经开始了下一阶段（有新任务就绪）。
 fn finish() -> bool {
+    // G22：发行镜像 shell 模式 —— 所有任务退出（用户敲了 exit）就保存 ramfs 并关机
+    if crate::shell_mode() {
+        console::write_line("shell: exit, saving state");
+        crate::persist::save();
+        console::exit_success();
+    }
     let phase = PHASE.load(Ordering::Relaxed);
     if phase == 0 {
         console::write_bytes(b"context switches: ");

@@ -9,6 +9,10 @@ description = "plainkernel: 通用微内核（arm64，G1：内存、异常与定
 name = "plainkernel-aarch64"
 path = "src/main.rs"
 
+[features]
+# G22：发行镜像用 —— 开机直接进 busybox shell（不跑 G1–G19 自测链）
+shell = []
+
 [dependencies]
 plainmm = { path = "../plainmm" }
 # G11：TCP/IP 协议栈（内核内 socket 用）

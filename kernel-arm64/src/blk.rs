@@ -97,30 +97,44 @@ fn dev() -> &'static mut DevState {
     unsafe { &mut *DEV.0.get() }
 }
 
-/// 找所有 virtio-blk 设备（DeviceID=2），返回最后一个的基址。
-fn find_last_blk() -> Option<usize> {
+/// 找 virtio-blk 设备（DeviceID=2），返回（数量，最后一个的基址）。
+fn find_last_blk() -> (usize, Option<usize>) {
     let mut last: Option<usize> = None;
     let mut count = 0usize;
     let mut i = 0;
     while i < NUM_SLOTS {
         let base = VIRTIO_BASE + i * SLOT_STRIDE;
         if r32(base, REG_MAGIC) == 0x74726976 && r32(base, REG_DEVICE_ID) == 2 {
+            console::write_bytes(b"blk: slot ");
+            console::write_u64(i as u64);
+            console::write_bytes(b" base ");
+            console::write_hex(base as u64);
+            console::write_bytes(b"\n");
             last = Some(base);
             count += 1;
         }
         i += 1;
     }
-    if count >= 2 {
-        last
-    } else {
-        None
-    }
+    (count, last)
 }
 
-/// 初始化持久化用的块设备（只有存在第二块 virtio-blk 时才启用）。
+/// 初始化持久化用的块设备。
+/// - 自测链（G1–G19）：只有存在**第二块** virtio-blk 时才启用（第一块给 G12 的 pfs）；
+/// - 发行镜像 shell 模式：没有 pfs，只有一块盘也可以。
 /// 成功返回 true。
 pub fn init() -> bool {
-    let base = match find_last_blk() {
+    let (count, last) = find_last_blk();
+    let usable = if count >= 2 {
+        true
+    } else if count == 1 && crate::shell_mode() {
+        true
+    } else {
+        false
+    };
+    if !usable {
+        return false;
+    }
+    let base = match last {
         Some(b) => b,
         None => return false,
     };
@@ -152,6 +166,18 @@ pub fn init() -> bool {
     let d = dev();
     d.base = base;
     d.up = true;
+    // G22：只有一块盘时，如果它是 GPT 启动盘（保护性 MBR），不要当持久化盘用
+    // （否则 ramfs 的超级块会盖掉分区表，ESP 就废了）。
+    if count == 1 {
+        let mut probe = [0u8; BLOCK_SIZE];
+        if read_block(0, &mut probe) {
+            let is_gpt = probe[510] == 0x55 && probe[511] == 0xAA && probe[450] == 0xEE;
+            if is_gpt {
+                d.up = false;
+                return false;
+            }
+        }
+    }
     true
 }
 

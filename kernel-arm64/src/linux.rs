@@ -701,7 +701,27 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
             } else {
             if fd < 3 || fd >= 16 || !check_buf_writable(l0, buf, len) {
                 if fd == 0 {
-                    0 // stdin：EOF
+                    // G22：标准输入 = PL011 串口（给镜像里的交互 shell 用）。
+                    // 阻塞轮询直到读到至少 1 个字节；回显，'\r' 换成 '\n'。
+                    if len == 0 {
+                        0
+                    } else {
+                        let mut n = 0usize;
+                        loop {
+                            if let Some(b) = console::read_byte() {
+                                let c = if b == b'\r' { b'\n' } else { b };
+                                write_user(l0, buf + n, &[c]);
+                                console::write_bytes(&[c]);
+                                n += 1;
+                                if n >= len || c == b'\n' {
+                                    break;
+                                }
+                            } else {
+                                core::hint::spin_loop();
+                            }
+                        }
+                        n as i64
+                    }
                 } else {
                     EBADF
                 }
@@ -1783,7 +1803,7 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                             return false;
                         }
                     };
-                    // G16：只读内嵌条目 + ramfs 条目（同名时以 ramfs 为准）
+                    // G16：只读内嵌条目 + ramfs 条目（同名时只列一次，以只读层为准）
                     let ro_total = fs::dir_count(path);
                     let mut pos = t.fd_pos[fd as usize];
                     let mut written = 0usize;
@@ -1801,6 +1821,13 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                             let rpos = pos - ro_total;
                             match crate::ramfs::dir_entry(path, rpos) {
                                 Some((n, kind)) => {
+                                    // G22：只读层里已经有同名条目就跳过（避免 ls / 重复）
+                                    if fs::dir_entry(path, 0).is_some()
+                                        && (0..ro_total).any(|i| fs::dir_entry(path, i).map(|e| e.0.as_bytes() == n).unwrap_or(false))
+                                    {
+                                        pos += 1;
+                                        continue;
+                                    }
                                     name = n;
                                     is_dir = kind == crate::ramfs::Kind::Dir;
                                 }
