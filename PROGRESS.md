@@ -296,12 +296,16 @@
 - [x] G10：Linux 兼容层 · 起步（通过，日志 `logs/g10-qemu.log`）
 - [ ] G11：Linux 兼容层 · 扩展与加速（部分完成：busybox 动态链接、getdents64、fork/exec/wait4、管道都跑通；线程/信号/apk 未做）
 - [x] G12：持久化文件系统（用户态 virtio-blk + PLAINFS1，两次启动验证，日志 `logs/g12-qemu-1.log` / `logs/g12-qemu-2.log`）
-- [ ] 发行镜像 PlainOS v0.01（进行中，刚起步，见下）
+- [ ] 发行镜像 PlainOS v0.01（**可引导镜像已跑通**：UEFI 加载器 + raw/qcow2/ISO/tar；还没做原生包管理/自写 shell/apk 等，见下）
 
 ### 发行镜像 PlainOS v0.01（进行中，暂停于 2026-12-31）
 
 - [x] 探测：Alpine aarch64 仓库有 `grub`、`grub-efi`、`dosfstools`、`mtools`、`parted`；QEMU 自带 aarch64 UEFI 固件 `/usr/share/qemu/edk2-aarch64-code.fd`
 - [x] 下载 `grub-efi`（arm64-efi 模块，`/tmp/alpine-aarch64/grubefi/usr/lib/grub/arm64-efi/`，500 个文件，有 linux/normal/fat/part_gpt/search/echo/configfile/boot.mod）；宿主机装了 `grub` 包 → `/usr/bin/grub-mkimage` 2.14
 - [x] 查 GRUB 源码（Debian sources）：arm64 的 `linux` 命令要求内核是 **PE/COFF 的 EFI stub 镜像**（`code0 & 0xffff == 'MZ'`），普通 ELF 不支持；grub arm64-efi 有 `elf.mod` 但没有直接加载 ELF 的命令
-- [ ] 决定的方向：写一个很小的 **UEFI 加载器**（Rust `aarch64-unknown-uefi` 目标，或自写 PE/COFF EFI 应用）→ 放 ESP → UEFI 固件加载它 → 它加载 ELF 内核；**`rustup target add aarch64-unknown-uefi` 卡住（超时），用户叫停**，target 是否装好未确认
-- [ ] 还没做：UEFI 加载器、ESP/GRUB 配置、磁盘镜像（raw/qcow2）、ISO、tar、原生包管理、自写 shell、`run-image.sh` 验证、截屏演示
+- [x] **UEFI 加载器**（`boot/uefi-loader/`，Rust `aarch64-unknown-uefi`）：rustup target add 卡住 → 用 curl 从中科大镜像手动下 rust-std 并解压（busybox tar 解 xz 失败，改 Python lzma）装进工具链；加载器用 UEFI Boot Services 打开 `\plainkernel.elf` → 解析 ELF64 → AllocatePages(AllocateAddress) 到 0x40080000 → 拷 PT_LOAD → ExitBootServices → 清缓存 → 跳内核入口；输出同时写 UEFI 控制台和 PL011 UART
+- [x] `tools/image-build.sh`：FAT32 ESP（64 MiB）放 `\EFI\BOOT\BOOTAA64.EFI` + `\plainkernel.elf`；GPT 磁盘镜像 `dist/plainos-v0.01-aarch64.img`（80 MiB，ESP 1MiB–65MiB）
+- [x] `tools/image-build-formats.sh`：qcow2（qemu-img convert）、**UEFI ISO**（xorriso，El Torito 引导镜像必须是 FAT 镜像 esp.img，不是裸 .efi；platform 默认 0xEF）、tar.gz
+- [x] `tools/run-image.sh` + `tools/run-image-formats.sh`：QEMU `-drive if=pflash` edk2-aarch64-code.fd + vars 副本 → UEFI 固件 → 我们的加载器 → 内核；**raw、qcow2、ISO 三种格式均启动通过**（日志 `logs/image-boot.log`、`logs/image-iso.log`、`logs/image-qcow2.log`）
+- [x] 踩坑：① rustup target add 卡住 → 手动装 rust-std；② UEFI 控制台输出被清屏 → 加载器直接写 UART；③ El Torito 直接放 BOOTAA64.EFI 固件找不到 → 要放 ESP FAT 镜像；④ 0xaa 平台号是错的，EFI 是 0xEF
+- [ ] 还没做（发行镜像剩余）：**原生包管理**（tar+清单）、**自写 shell**、原生 shell 与 busybox 的日常启动（现在镜像启动后跑的是 G1–G12 自测序列，不是发行版体验）、Alpine 风格小系统、**apk 联网装软件（G11 剩余）**、安装程序（用户说暂不做）、截屏演示
