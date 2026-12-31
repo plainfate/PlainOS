@@ -1,10 +1,10 @@
 # plainkernel 交接文档
 
 > 交接日期：2026-12-27  
-> 当前阶段：**方向已更正为“通用微内核”（arm64 先行、x86_64 随后，长期目标是运行现成的 Linux 程序）**；文档 v0.3；**G0–G10、G12 已完成并通过验收；G11 进行中（部分完成）**：busybox 动态链接、getdents64、fork/exec/wait4、管道都已跑通；apk 尚未做。**发行镜像 PlainOS v0.01 刚开始**（已探测 GRUB/UEFI，打算写最小 UEFI 加载器）  
+> 当前阶段：**方向已更正为“通用微内核”（arm64 先行、x86_64 随后，长期目标是运行现成的 Linux 程序）**；文档 v0.3；**G0–G22 已完成并通过验收**（G1–G21 由 `tools/run-g13.sh` 全流程验收；G22 由 `tools/run-shell.sh`、`tools/run-image.sh` 验收）；**apk 联网装软件已跑通**（https 镜像 + 签名校验 + 持久化）；**发行镜像 PlainOS v0.01 已能 UEFI 启动并直接进 busybox shell**（镜像模式下的持久化盘选盘逻辑还有一个已知问题，见 `PROGRESS.md` 的 G22 记录）  
 > 读者：接手本项目的下一位模型 / 开发者  
-> 配套文档：`docs/DEVELOPMENT.md`（v0.3，27 章 + 附录）、`docs/DECISIONS.md`（已确认决策 D-001 至 D-007）、`PROGRESS.md`（进度与验证记录）  
-> git 远程：`origin` = `https://nas.plainfate.top:5246/admin/plain.git`，分支 `main`（已推送）
+> 配套文档：`docs/DEVELOPMENT.md`（v0.3，27 章 + 附录）、`docs/DECISIONS.md`（已确认决策 D-001 至 D-007）、`PROGRESS.md`（进度与验证记录）、`README.md`（全中文项目介绍）、`THIRD-PARTY-NOTICES.md`（第三方组件与许可证）  
+> git 远程：`origin` = `https://github.com/plainfate/PlainOS.git`，分支 `main`（已推送）
 
 ---
 
