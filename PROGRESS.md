@@ -332,3 +332,13 @@
 - [x] `tools/run-image.sh` + `tools/run-image-formats.sh`：QEMU `-drive if=pflash` edk2-aarch64-code.fd + vars 副本 → UEFI 固件 → 我们的加载器 → 内核；**raw、qcow2、ISO 三种格式均启动通过**（日志 `logs/image-boot.log`、`logs/image-iso.log`、`logs/image-qcow2.log`）
 - [x] 踩坑：① rustup target add 卡住 → 手动装 rust-std；② UEFI 控制台输出被清屏 → 加载器直接写 UART；③ El Torito 直接放 BOOTAA64.EFI 固件找不到 → 要放 ESP FAT 镜像；④ 0xaa 平台号是错的，EFI 是 0xEF
 - [ ] 还没做（发行镜像剩余）：**原生包管理**（tar+清单）、**自写 shell**、原生 shell 与 busybox 的日常启动（现在镜像启动后跑的是 G1–G12 自测序列，不是发行版体验）、Alpine 风格小系统、**apk 联网装软件（G11 剩余）**、安装程序（用户说暂不做）、截屏演示
+
+### G20–G22：https + 签名校验、持久化、shell 版镜像（2026-12-31 / 2027-01-01 通过）
+
+- [x] **G20 apk 走 https + 签名校验**：内嵌 `vendor/ca-certificates.crt`（→ `/etc/ssl/cert.pem` 与 `/etc/ssl/certs/ca-certificates.crt`）和 alpine 公钥（→ `/etc/apk/keys/`）；`/etc/apk/repositories` 改 `https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/main`；去掉 `--allow-untrusted`。踩坑：**`clock_gettime` 的 CLOCK_REALTIME 与单调钟分支写反了**，TLS 把证书判成"尚未生效"→ 修正后 `apk add zlib` 通过
+- [x] **G21 ramfs 持久化**：`blk.rs`（内核 virtio-blk legacy 驱动）+ `persist.rs`（PLAINFS2：块 0 超级块 + 条目流，checksum 校验）；`ramfs::reset/ensure_defaults/count/entry_info/entry_target`；开机 `blk::init()` + `persist::load()`，退出前 `persist::save()`
+- [x] **G22 shell 版镜像**：cargo feature `shell` → 开机直接进 busybox shell（`start_shell`），`build-kernel-shell.sh` 输出 `target/plainkernel-shell.elf`；`image-build.sh` 默认用它 + 生成 16 MiB 数据盘；`run-image.sh` 两次启动验证；`run-shell.sh` 单独验证
+- [x] 新系统调用/修复：`read(0)` 从 PL011 串口读（交互 shell）；**TPIDR_EL0 随任务保存/恢复**（apk 的 TLS 指针污染了 shell，导致 `ls` 崩溃）；`getdents64` 只读层与 ramfs 同名条目去重
+- [x] **选盘逻辑修复**：virtio-blk 槽位是"后加的占低槽位"，原先取"最后一个槽位"在镜像模式下会选到 **GPT 启动盘**并把超级块写到块 0（第二次启动 UEFI 找不到启动盘）。改为：按槽位从高到低探测，**跳过 GPT 保护性 MBR 盘和 PLAINFS1 盘**，用第一个可用盘；自测链跳过最低槽位（pfs 的盘）。修复后 `run-image.sh` 两次启动通过（第 2 次 `persist: loaded` + `libz.so.1.4`），`run-g13.sh` 仍通过
+- [x] 文档：`README.md`（全中文项目介绍）、`LICENSE`（Apache-2.0）、`THIRD-PARTY-NOTICES.md`（第三方组件与许可证）；仓库已推送到 `https://github.com/plainfate/PlainOS.git`
+

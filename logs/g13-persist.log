@@ -94,10 +94,10 @@ notify-waiter: got 3
 notify-bad: rights enlarge denied ok
 notify-sender: sent 3
 notify-bad: bad priority rejected ok
-notify-bad: bad policy rejected ok
 notify-waiter: timeout ok
-notify-bad: default priority ok
+notify-bad: bad policy rejected ok
 notify-waiter: exit
+notify-bad: default priority ok
 notify-bad: closed handle rejected ok
 notify-bad: exit
 notify ok
@@ -151,6 +151,7 @@ hello from linux
 linux: syscall 215 a0=0x38000000 a1=0x1000 a2=0x0
 linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
 g10 ok
+blk: using disk at slot 1
 persist: loaded 30 entries
 task: created Linux task busybox (slot 0, entry 0x28069e5c, sp 0x3efffe00)
 g11: busybox started
@@ -266,13 +267,13 @@ net-hello: got: HTTP/1.0 200 OK
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x35
 net-hello: got: Server: SimpleHTTP/0.6 Python/3.14.5
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x34
-net-hello: got: Date: Thu, 31 Dec 2026 13:26:36 GMT
+net-hello: got: Date: Fri, 01 Jan 2027 07:41:22 GMT
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x29
 net-hello: got: Content-type: text/plain
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x23
 net-hello: got: Content-Length: 28
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x3d
-net-hello: got: Last-Modified: Thu, 31 Dec 2026 13:24:48 GMT
+net-hello: got: Last-Modified: Fri, 01 Jan 2027 07:39:52 GMT
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x11
 net-hello: got: 
 linux: syscall 64 a0=0x1 a1=0x38000020 a2=0x2c
@@ -2222,13 +2223,13 @@ linux: syscall 63 a0=0x6 a1=0x3858ae08 a2=0x411
 linux: syscall 63 a0=0x6 a1=0x3858b208 a2=0x11
 linux: syscall 113 a0=0x1 a1=0x3effbfc8 a2=0x3effbfc8
 linux: syscall 63 a0=0x6 a1=0x38587203 a2=0x5
-linux: syscall 63 a0=0x6 a1=0x38587208 a2=0x1830
-linux: syscall 63 a0=0x6 a1=0x38587608 a2=0x1430
-linux: syscall 63 a0=0x6 a1=0x38587a08 a2=0x1030
-linux: syscall 63 a0=0x6 a1=0x38587e08 a2=0xc30
-linux: syscall 63 a0=0x6 a1=0x38588208 a2=0x830
-linux: syscall 63 a0=0x6 a1=0x38588608 a2=0x430
-linux: syscall 63 a0=0x6 a1=0x38588a08 a2=0x30
+linux: syscall 63 a0=0x6 a1=0x38587208 a2=0x1835
+linux: syscall 63 a0=0x6 a1=0x38587608 a2=0x1435
+linux: syscall 63 a0=0x6 a1=0x38587a08 a2=0x1035
+linux: syscall 63 a0=0x6 a1=0x38587e08 a2=0xc35
+linux: syscall 63 a0=0x6 a1=0x38588208 a2=0x835
+linux: syscall 63 a0=0x6 a1=0x38588608 a2=0x435
+linux: syscall 63 a0=0x6 a1=0x38588a08 a2=0x35
 linux: syscall 222 a0=0x0 a1=0xc000 a2=0x3
 linux: syscall 222 a0=0x0 a1=0xc000 a2=0x3
 linux: syscall 222 a0=0x0 a1=0x20000 a2=0x3

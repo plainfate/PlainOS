@@ -97,47 +97,23 @@ fn dev() -> &'static mut DevState {
     unsafe { &mut *DEV.0.get() }
 }
 
-/// 找 virtio-blk 设备（DeviceID=2），返回（数量，最后一个的基址）。
-fn find_last_blk() -> (usize, Option<usize>) {
-    let mut last: Option<usize> = None;
-    let mut count = 0usize;
+/// 收集所有 virtio-blk 设备（DeviceID=2）的基址，按槽位升序返回（数量）。
+fn collect_blks(bases: &mut [usize; NUM_SLOTS]) -> usize {
+    let mut n = 0usize;
     let mut i = 0;
     while i < NUM_SLOTS {
         let base = VIRTIO_BASE + i * SLOT_STRIDE;
         if r32(base, REG_MAGIC) == 0x74726976 && r32(base, REG_DEVICE_ID) == 2 {
-            console::write_bytes(b"blk: slot ");
-            console::write_u64(i as u64);
-            console::write_bytes(b" base ");
-            console::write_hex(base as u64);
-            console::write_bytes(b"\n");
-            last = Some(base);
-            count += 1;
+            bases[n] = base;
+            n += 1;
         }
         i += 1;
     }
-    (count, last)
+    n
 }
 
-/// 初始化持久化用的块设备。
-/// - 自测链（G1–G19）：只有存在**第二块** virtio-blk 时才启用（第一块给 G12 的 pfs）；
-/// - 发行镜像 shell 模式：没有 pfs，只有一块盘也可以。
-/// 成功返回 true。
-pub fn init() -> bool {
-    let (count, last) = find_last_blk();
-    let usable = if count >= 2 {
-        true
-    } else if count == 1 && crate::shell_mode() {
-        true
-    } else {
-        false
-    };
-    if !usable {
-        return false;
-    }
-    let base = match last {
-        Some(b) => b,
-        None => return false,
-    };
+/// 把一个 virtio-blk 设备按 legacy 协议初始化（供探测和实际使用）。
+fn bring_up(base: usize) -> bool {
     if r32(base, REG_VERSION) != 1 {
         return false;
     }
@@ -166,19 +142,75 @@ pub fn init() -> bool {
     let d = dev();
     d.base = base;
     d.up = true;
-    // G22：只有一块盘时，如果它是 GPT 启动盘（保护性 MBR），不要当持久化盘用
-    // （否则 ramfs 的超级块会盖掉分区表，ESP 就废了）。
-    if count == 1 {
-        let mut probe = [0u8; BLOCK_SIZE];
-        if read_block(0, &mut probe) {
-            let is_gpt = probe[510] == 0x55 && probe[511] == 0xAA && probe[450] == 0xEE;
-            if is_gpt {
-                d.up = false;
-                return false;
-            }
-        }
-    }
     true
+}
+
+/// 放弃一个探测过的设备（复位它，让别的驱动还能用）。
+fn release(base: usize) {
+    w32(base, REG_STATUS, 0);
+    let d = dev();
+    d.up = false;
+    d.base = 0;
+}
+
+/// 块 0 是不是 GPT 保护性 MBR（启动盘）。
+fn is_gpt_disk() -> bool {
+    let mut probe = [0u8; BLOCK_SIZE];
+    if !read_block(0, &mut probe) {
+        return false;
+    }
+    probe[510] == 0x55 && probe[511] == 0xAA && probe[450] == 0xEE
+}
+
+/// 块 0 是不是 G12 的 PLAINFS1（pfs 的盘，别碰）。
+fn is_plainfs1_disk() -> bool {
+    let mut probe = [0u8; BLOCK_SIZE];
+    if !read_block(0, &mut probe) {
+        return false;
+    }
+    &probe[0..8] == b"PLAINFS1"
+}
+
+/// 初始化持久化用的块设备。
+/// 选盘规则：按槽位从高到低探测，**跳过 GPT 启动盘和 PLAINFS1 盘**，用第一个可用的盘。
+/// - 自测链（非 shell 模式）：第一块盘归 G12 的 pfs，所以从第二块起找；
+/// - 发行镜像 shell 模式：没有 pfs，所有盘都可以。
+/// 成功返回 true。
+pub fn init() -> bool {
+    let mut bases = [0usize; NUM_SLOTS];
+    let n = collect_blks(&mut bases);
+    if n == 0 {
+        return false;
+    }
+    // 自测链里最低槽位那块是 pfs 的，跳过
+    let min_idx = if crate::shell_mode() { 0 } else { 1 };
+    if n <= min_idx {
+        return false;
+    }
+    // 从高槽位往低槽位探测
+    let mut i = n;
+    while i > min_idx {
+        i -= 1;
+        let base = bases[i];
+        if !bring_up(base) {
+            continue;
+        }
+        if is_gpt_disk() {
+            console::write_line("blk: skip gpt boot disk");
+            release(base);
+            continue;
+        }
+        if is_plainfs1_disk() {
+            console::write_line("blk: skip pfs disk");
+            release(base);
+            continue;
+        }
+        console::write_bytes(b"blk: using disk at slot ");
+        console::write_u64((i) as u64);
+        console::write_bytes(b"\n");
+        return true;
+    }
+    false
 }
 
 pub fn is_up() -> bool {

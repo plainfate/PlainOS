@@ -9,16 +9,117 @@ Tpm2SubmitCommand - Tcg2 - Not Found
 Tpm2GetCapabilityPcrs fail!
 Tpm2SubmitCommand - Tcg2 - Not Found
 [2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: failed to load Boot0001 "UEFI Misc Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003C000A00000000): Not Found
-BdsDxe: failed to load Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000): Not Found
-BdsDxe: loading Boot0003 "EFI Internal Shell" from Fv(64074AFE-340A-4BE6-94BA-91B5B4D0F71E)/FvFile(7C04A583-9E3E-4F1C-AD65-E05268D0B4D1)
-BdsDxe: starting Boot0003 "EFI Internal Shell" from Fv(64074AFE-340A-4BE6-94BA-91B5B4D0F71E)/FvFile(7C04A583-9E3E-4F1C-AD65-E05268D0B4D1)
-[2J[01;01H[01;01HUEFI Interactive Shell v2.2
-EDK II
-UEFI v2.70 (EDK II, 0x00010000)
-[1m[33m[40mMapping table[0m[37m[40m
-[1m[33m[40m     BLK0:[0m[37m[40m [1m[37m[40mAlias(s):[0m[37m[40m
-          VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003C000A00000000)
-[1m[33m[40m     BLK1:[0m[37m[40m [1m[37m[40mAlias(s):[0m[37m[40m
-          VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000)
-[09;01HPress [1m[37m[40mESC[0m[37m[40m in 5 seconds to skip [1m[33m[40mstartup.nsh[0m[37m[40m or any other key to continue.[09;01HPress [1m[37m[40mESC[0m[37m[40m in 4 seconds to skip [1m[33m[40mstartup.nsh[0m[37m[40m or any other key to continue.[09;01HPress [1m[37m[40mESC[0m[37m[40m in 3 seconds to skip [1m[33m[40mstartup.nsh[0m[37m[40m or any other key to continue.[09;01HPress [1m[37m[40mESC[0m[37m[40m in 2 seconds to skip [1m[33m[40mstartup.nsh[0m[37m[40m or any other key to continue.[09;01HPress [1m[37m[40mESC[0m[37m[40m in 1 seconds to skip [1m[33m[40mstartup.nsh[0m[37m[40m or any other key to continue.
-[10;01H[1m[33m[40mShell> [0m[37m[40m[10;08Hl[10;09H[10;09Hs[10;10H[10;10H [10;11H[10;11H/[10;12H[10;12Hu[10;13H[10;13Hs[10;14H[10;14Hr[10;15H[10;15H/[10;16H[10;16Hl[10;17H[10;17Hi[10;18H[10;18Hb[10;19H[10;19H[10;19He[10;20H[10;20Hc[10;21H[10;21Hh[10;22H[10;22Ho[10;23H[10;23H [10;24H[10;24HS[10;25H[10;25HE[10;26H[10;26HC[10;27H[10;27HO[10;28H[10;28HN[10;29H[10;29HD[10;30H[10;30H-[10;31H[10;31HB[10;32H[10;32HO[10;33H[10;33HO[10;34H[10;34HT[10;35H[10;35H-[10;36H[10;36HD[10;37H[10;37HO[10;38H[10;38HN[10;39H[10;39HE[10;40H[10;40H[10;40He[10;41H[10;41Hx[10;42H[10;42Hi[10;43H[10;43Ht[10;44H[10;44Hqemu-system-aarch64: terminating on signal 15 from pid 1310 ()
+BdsDxe: loading Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000)
+ConvertPages: failed to find range 140000000 - 140005FFF
+BdsDxe: starting Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000)
+plainkernel UEFI loader
+loader: opened \plainkernel.elf
+loader: file size = 0x00000000007c99b0
+loader: entry = 0x0000000040080000
+loader: loading at 0x0000000040080000 size 0x0000000001119000
+loader: AllocatePages ok
+loader: segments copied
+loader: jumping to kernel
+hello world
+plainkernel: arm64 G4 (serial service, irq forwarding)
+boot exception level: 1
+frame allocator: initialized
+  total pages: 32768
+  reserved pages (kernel): 4505
+  free pages: 28263
+frame allocator: selftest ok
+trap vector: installed
+  sctlr_el1.M = 1
+paging: enabled (arm64, 4KiB, 4-level)
+trap: breakpoint ok
+trap: page fault caught
+page fault test: ok
+trap: page fault caught
+wx: text write blocked
+timer: frequency 62500000 Hz, interval 625000 ticks
+timer: ticks = 3
+timer: irq ok
+g1 ok
+blk: skip gpt boot disk
+blk: using disk at slot 0
+persist: loaded 29 entries
+net: up, mac 52:54:00:12:34:56
+
+PlainOS v0.01 (aarch64) - plainkernel
+type 'help' for busybox commands, 'exit' to shut down
+
+task: created Linux task shell (slot 0, entry 0x28069e5c, sp 0x3efffe30)
+tasks: switching to user mode
+linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
+linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
+linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
+linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 226 a0=0x280bf000 a1=0x1000 a2=0x1
+linux: syscall 226 a0=0x200ec000 a1=0x4000 a2=0x1
+linux: syscall 174 a0=0x3efffff5 a1=0x2f a2=0x3efffff4
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 172 a0=0x3efffbb0 a1=0x200f0000 a2=0x3efffb80
+linux: syscall 222 a0=0x0 a1=0x2000 a2=0x3
+linux: syscall 135 a0=0x1 a1=0x3efff850 a2=0x0
+linux: syscall 134 a0=0x11 a1=0x3efff830 a2=0x0
+linux: syscall 173 a0=0x38001290 a1=0x4 a2=0x4
+linux: syscall 160 a0=0x3efff9d0 a1=0x38001030 a2=0x200ef000
+linux: syscall 222 a0=0x0 a1=0x1000 a2=0x3
+linux: syscall 17 a0=0x3effeb20 a1=0x1000 a2=0x200f0248
+linux: syscall 29 a0=0x0 a1=0x5413 a2=0x3efffb78
+linux: syscall 134 a0=0x2 a1=0x0 a2=0x3efffa60
+linux: syscall 134 a0=0x3 a1=0x0 a2=0x3efffa60
+linux: syscall 134 a0=0x3 a1=0x3efffa40 a2=0x0
+linux: syscall 134 a0=0xf a1=0x0 a2=0x3efffa60
+linux: syscall 63 a0=0x0 a1=0x38002040 a2=0x7ff
+ls /usr/lib
+linux: syscall 79 a0=0xffffffffffffff9c a1=0x38000128 a2=0x3efff5d0
+linux: syscall 135 a0=0x0 a1=0x280a1bc0 a2=0x3efff6d0
+linux: syscall 135 a0=0x0 a1=0x280a1bc8 a2=0x3efff600
+linux: syscall 220 a0=0x11 a1=0x0 a2=0x0
+linux: syscall 96 a0=0x280c2e88 a1=0x280c2d28 a2=0x280c2000
+linux: syscall 135 a0=0x2 a1=0x3efff600 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff600 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff6d0 a2=0x0
+linux: syscall 135 a0=0x2 a1=0x3efff6d0 a2=0x0
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff63c a2=0x0
+linux: syscall 134 a0=0x3 a1=0x3efff5e0 a2=0x0
+linux: syscall 221 a0=0x38000158 a1=0x38000110 a2=0x38000128
+linux: syscall 96 a0=0x280c2e88 a1=0x1 a2=0x81fff81f807fffff
+linux: syscall 214 a0=0x0 a1=0x1000 a2=0x8
+linux: syscall 214 a0=0x30002000 a1=0xfff a2=0x8
+linux: syscall 222 a0=0x30000000 a1=0x1000 a2=0x0
+linux: syscall 226 a0=0x280bf000 a1=0x1000 a2=0x1
+linux: syscall 226 a0=0x200ec000 a1=0x4000 a2=0x1
+linux: syscall 174 a0=0x3efffff4 a1=0x2f a2=0x3efffff3
+linux: syscall 113 a0=0x0 a1=0x3efffcf0 a2=0x3efffcf0
+linux: syscall 29 a0=0x0 a1=0x5413 a2=0x3efffc90
+linux: syscall 29 a0=0x1 a1=0x5413 a2=0x3efffcf8
+linux: syscall 79 a0=0xffffffffffffff9c a1=0x3efffff7 a2=0x3efffbb0
+linux: syscall 56 a0=0xffffffffffffff9c a1=0x3efffff7 a2=0xa4000
+linux: syscall 25 a0=0x3 a1=0x2 a2=0x1
+linux: syscall 222 a0=0x0 a1=0x2000 a2=0x3
+linux: syscall 61 a0=0x3 a1=0x38000038 a2=0x800
+linux: syscall 79 a0=0xffffffffffffff9c a1=0x200f0d70 a2=0x3efffb50
+linux: syscall 79 a0=0xffffffffffffff9c a1=0x200f0d90 a2=0x3efffb50
+linux: syscall 61 a0=0x3 a1=0x38000038 a2=0x800
+linux: syscall 57 a0=0x3 a1=0x0 a2=0x0
+linux: syscall 215 a0=0x38000000 a1=0x2000 a2=0x0
+linux: syscall 29 a0=0x1 a1=0x5413 a2=0x3efffbc8
+linux: syscall 66 a0=0x1 a1=0x3efffb90 a2=0x2
+libz.so.1
+linux: syscall 66 a0=0x1 a1=0x3efffcc0 a2=0x2
+libz.so.1.4
+linux: syscall 94 a0=0x0 a1=0x0 a2=0x2
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff63c a2=0x1
+linux: syscall 260 a0=0xffffffffffffffff a1=0x3efff63c a2=0x1
+linux: syscall 63 a0=0x0 a1=0x38002040 a2=0x7ff
+echo SECOND-BOOT-DONE
+linux: syscall 64 a0=0x1 a1=0x380040e0 a2=0x11
+SECOND-BOOT-DONE
+linux: syscall 63 a0=0x0 a1=0x38002040 a2=0x7ff
+exit
+linux: syscall 94 a0=0x0 a1=0x0 a2=0x0
+shell: exit, saving state
+persist: saved 30 entries, 856064 bytes

@@ -1,3 +1,77 @@
-宿主 HTTP 服务: 127.0.0.1:18080 (pid 1343)，内容 hello.txt
+宿主 HTTP 服务: 127.0.0.1:18080 (pid 1491)，内容 hello.txt
 hello from host http server
 --- 第一次启动（G1–G19：apk add zlib 走 https + 验签，退出前存盘）---
+QEMU 第 1 次退出码: 0
+--- 第二次启动（G20：同一持久化盘，看上次装的文件还在不在）---
+QEMU 第 2 次退出码: 0
+--- 第 1 次启动：G13–G19 标记 ---
+  [OK] net: up, mac 
+  [OK] g13: net-hello started
+  [OK] net-hello: connecting to 10.0.2.2:18080
+  [OK] net-hello: connected
+  [OK] net-hello: request sent
+  [OK] hello from host http server
+  [OK] net-hello: done
+  [OK] net-hello: ok
+  [OK] g13 ok
+  [OK] g14: busybox wget started
+  [OK] Connecting to 10.0.2.2:18080
+  [OK] writing to stdout
+  [OK] g14 ok
+  [OK] g15: busybox nslookup started
+  [OK] Non-authoritative answer:
+  [OK] canonical name
+  [OK] g15 ok
+  [OK] g16: ramfs write test started
+  [OK] ramfs-write-ok
+  [OK] t.txt
+  [OK] g16 ok
+  [OK] g17: apk --version started
+  [OK] g17 ok
+  [OK] g20: persist check started
+  [OK] PERSIST-MISSING
+  [OK] g20 ok
+  [OK] g18: apk add zlib started
+  [OK] Installing musl (1.2.6-r5)
+  [OK] Installing zlib (1.4-r0)
+  [OK] OK: 836 KiB in 2 packages
+  [OK] g18 ok
+  [OK] g19: verify installed files started
+  [OK] https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/main
+  [OK] libz.so.1.4
+  [OK] g19 ok
+  [OK] persist: saved 
+--- 第 2 次启动：持久化标记 ---
+  [OK] persist: loaded 
+  [OK] g20: persist check started
+  [OK] PERSIST-OK
+  [OK] g20 ok
+  [OK] g12 ok
+  [OK] g19 ok
+--- 不回归：G1–G12 关键标记（第 1 次启动）---
+  [OK] hello world
+  [OK] g2 ok
+  [OK] g3 ok
+  [OK] g4 ok
+  [OK] g5 ok
+  [OK] g6 ok
+  [OK] g7 ok
+  [OK] g9 ok
+  [OK] g10 ok
+  [OK] g11 ok
+  [OK] g12 ok
+  [OK] G11 管道输出 HELLO
+--- 反向检查 ---
+  （反向检查完成）
+--- 持久化相关输出 ---
+persist: no saved state (fresh ramfs)
+g20: persist check started
+PERSIST-MISSING
+g20 ok
+persist: saved 30 entries, 856064 bytes
+persist: loaded 30 entries
+g20: persist check started
+PERSIST-OK
+g20 ok
+persist: saved 29 entries, 856064 bytes
+G13 验收：通过

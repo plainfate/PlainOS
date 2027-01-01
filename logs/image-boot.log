@@ -14,9 +14,9 @@ ConvertPages: failed to find range 140000000 - 140005FFF
 BdsDxe: starting Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000)
 plainkernel UEFI loader
 loader: opened \plainkernel.elf
-loader: file size = 0x00000000007cba20
+loader: file size = 0x00000000007c99b0
 loader: entry = 0x0000000040080000
-loader: loading at 0x0000000040080000 size 0x000000000111b000
+loader: loading at 0x0000000040080000 size 0x0000000001119000
 loader: AllocatePages ok
 loader: segments copied
 loader: jumping to kernel
@@ -25,8 +25,8 @@ plainkernel: arm64 G4 (serial service, irq forwarding)
 boot exception level: 1
 frame allocator: initialized
   total pages: 32768
-  reserved pages (kernel): 4507
-  free pages: 28261
+  reserved pages (kernel): 4505
+  free pages: 28263
 frame allocator: selftest ok
 trap vector: installed
   sctlr_el1.M = 1
@@ -40,8 +40,8 @@ timer: frequency 62500000 Hz, interval 625000 ticks
 timer: ticks = 3
 timer: irq ok
 g1 ok
-blk: slot 30 base 0xa003c00
-blk: slot 31 base 0xa003e00
+blk: skip gpt boot disk
+blk: using disk at slot 0
 persist: no saved state (fresh ramfs)
 net: up, mac 52:54:00:12:34:56
 
@@ -1703,13 +1703,13 @@ linux: syscall 63 a0=0x7 a1=0x38555dc8 a2=0x411
 linux: syscall 63 a0=0x7 a1=0x385561c8 a2=0x11
 linux: syscall 113 a0=0x1 a1=0x3effbfb8 a2=0x3effbfb8
 linux: syscall 63 a0=0x7 a1=0x385521c3 a2=0x5
-linux: syscall 63 a0=0x7 a1=0x385521c8 a2=0x1830
-linux: syscall 63 a0=0x7 a1=0x385525c8 a2=0x1430
-linux: syscall 63 a0=0x7 a1=0x385529c8 a2=0x1030
-linux: syscall 63 a0=0x7 a1=0x38552dc8 a2=0xc30
-linux: syscall 63 a0=0x7 a1=0x385531c8 a2=0x830
-linux: syscall 63 a0=0x7 a1=0x385535c8 a2=0x430
-linux: syscall 63 a0=0x7 a1=0x385539c8 a2=0x30
+linux: syscall 63 a0=0x7 a1=0x385521c8 a2=0x1835
+linux: syscall 63 a0=0x7 a1=0x385525c8 a2=0x1435
+linux: syscall 63 a0=0x7 a1=0x385529c8 a2=0x1035
+linux: syscall 63 a0=0x7 a1=0x38552dc8 a2=0xc35
+linux: syscall 63 a0=0x7 a1=0x385531c8 a2=0x835
+linux: syscall 63 a0=0x7 a1=0x385535c8 a2=0x435
+linux: syscall 63 a0=0x7 a1=0x385539c8 a2=0x35
 linux: syscall 222 a0=0x0 a1=0xc000 a2=0x3
 linux: syscall 222 a0=0x0 a1=0xc000 a2=0x3
 linux: syscall 222 a0=0x0 a1=0x20000 a2=0x3
