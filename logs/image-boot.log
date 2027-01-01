@@ -14,9 +14,9 @@ ConvertPages: failed to find range 140000000 - 140005FFF
 BdsDxe: starting Boot0002 "UEFI Misc Device 2" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000)
 plainkernel UEFI loader
 loader: opened \plainkernel.elf
-loader: file size = 0x00000000007c99b0
+loader: file size = 0x00000000007caf68
 loader: entry = 0x0000000040080000
-loader: loading at 0x0000000040080000 size 0x0000000001119000
+loader: loading at 0x0000000040080000 size 0x000000000121a000
 loader: AllocatePages ok
 loader: segments copied
 loader: jumping to kernel
@@ -25,8 +25,8 @@ plainkernel: arm64 G4 (serial service, irq forwarding)
 boot exception level: 1
 frame allocator: initialized
   total pages: 32768
-  reserved pages (kernel): 4505
-  free pages: 28263
+  reserved pages (kernel): 4762
+  free pages: 28006
 frame allocator: selftest ok
 trap vector: installed
   sctlr_el1.M = 1
@@ -37,7 +37,7 @@ page fault test: ok
 trap: page fault caught
 wx: text write blocked
 timer: frequency 62500000 Hz, interval 625000 ticks
-timer: ticks = 3
+timer: ticks = 4
 timer: irq ok
 g1 ok
 blk: skip gpt boot disk

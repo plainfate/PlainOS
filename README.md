@@ -35,6 +35,7 @@ PlainOS 是一个**微内核**操作系统：
 | **DNS** | UDP socket + `/etc/resolv.conf`；busybox `nslookup` 可解析域名 |
 | **可写文件系统** | 内存文件系统 `ramfs`（文件、目录、符号链接、重命名、截断，8 MiB 数据池） |
 | **apk 联网装软件** | Alpine 官方 `apk-tools-static` 走 **https** 镜像（TUNA）+ **签名校验**，`apk add zlib` 成功 |
+| **apk 装的程序能跑** | 装在 ramfs 里的可执行文件可以直接 `execve` 运行：`apk add which` → `/usr/bin/which ls` → `/bin/ls`；动态链接的 `.so` 也能通过 `mmap` 加载 |
 | **持久化** | ramfs 可存盘到第二块 virtio-blk，下次开机恢复（第二次启动能看到上次装的文件） |
 | 可引导镜像 | UEFI 加载器 + GPT/ESP 磁盘镜像（raw / qcow2 / UEFI ISO / tar.gz） |
 

@@ -342,3 +342,13 @@
 - [x] **选盘逻辑修复**：virtio-blk 槽位是"后加的占低槽位"，原先取"最后一个槽位"在镜像模式下会选到 **GPT 启动盘**并把超级块写到块 0（第二次启动 UEFI 找不到启动盘）。改为：按槽位从高到低探测，**跳过 GPT 保护性 MBR 盘和 PLAINFS1 盘**，用第一个可用盘；自测链跳过最低槽位（pfs 的盘）。修复后 `run-image.sh` 两次启动通过（第 2 次 `persist: loaded` + `libz.so.1.4`），`run-g13.sh` 仍通过
 - [x] 文档：`README.md`（全中文项目介绍）、`LICENSE`（Apache-2.0）、`THIRD-PARTY-NOTICES.md`（第三方组件与许可证）；仓库已推送到 `https://github.com/plainfate/PlainOS.git`
 
+### G23：apk 装的程序能跑了（2027-01-01 通过）
+
+- 问题：`execve` 只在**只读内嵌表**里找程序，`mmap` 也只支持只读表的文件；apk 把程序装进 **ramfs**，所以装完的软件根本执行不了（之前只验证了 `apk add zlib` 装了个库）
+- [x] `task.rs`：新增 `program_bytes(path)`（先查只读表、再读 ramfs）与 1 MiB 静态 `EXEC_BUF`；`exec_linux` 与 `linux_build_image` 的 PT_INTERP 查找都改用它
+- [x] `linux.rs`：`sys_mmap` 支持 **ramfs 文件映射**（动态链接器映射 apk 装的 `.so` 用）；补 `faccessat2`(439)
+- [x] 验收 `tools/run-shell.sh`：`apk add zlib` → `apk add which` → `/usr/bin/which ls` → 输出 `/bin/ls`，`WHICH-DONE`，退出码 0
+- [x] 镜像重建后 `tools/run-image.sh` 两次启动仍通过（G22 持久化不回归）
+- [ ] 说明：仍不能跑**多线程**程序（`clone(CLONE_VM)` 返回 ENOSYS）、信号是桩、`epoll` 没做、`listen/accept` 没做；这些是下一步
+
+
