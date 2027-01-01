@@ -1854,8 +1854,9 @@ pub fn handle(frame: &mut TrapFrame) -> bool {
                 }
             }
         }
-        48 => {
-            // faccessat(dirfd, path, mode, flags)：文件存在就当可访问（root 什么都能读）
+        48 | 439 => {
+            // faccessat(dirfd, path, mode, flags) / faccessat2（参数一样）
+            // 文件存在就当可访问（root 什么都能读）
             let path_ptr = frame.regs[1] as usize;
             let mut path = [0u8; 256];
             match read_user_path(l0, path_ptr, &mut path) {
@@ -2313,20 +2314,42 @@ fn sys_mmap(frame: &mut TrapFrame, cur: usize) -> i64 {
         t.linux_mmap_next = end;
     }
     // 文件映射（fd >= 3）：把文件内容拷进页里（动态链接器映射 libc 用）
+    // G23：既支持只读内嵌表，也支持可写 ramfs（apk 装的 .so）
+    let ramfs_idx: Option<usize> = if fd >= 3 && fd < 16 {
+        let fi = t.fd_file[fd as usize];
+        if is_ramfs_fd(fi) {
+            Some((fi - RAMFS_FD_BASE) as usize)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let file = if fd >= 3 && fd < 16 {
         let fi = t.fd_file[fd as usize];
         if fi != 0xFF { fs::by_index(fi as usize) } else { None }
     } else {
         None
     };
+    let ramfs_size = ramfs_idx
+        .and_then(|i| crate::ramfs::stat(i))
+        .map(|(_, sz, _)| sz as usize)
+        .unwrap_or(0);
     let mut va = base;
     while va < end {
         let pa = match pagetable::linux_user_phys(t.l0, va) {
             Some(p) => p & !0xfff,
             None => pagetable::linux_map_new_page(t.l0, va, pagetable::PAGE_USER_RW),
         };
-        if let Some(f) = file {
-            let foff = file_off + (va - base);
+        let foff = file_off + (va - base);
+        if let Some(i) = ramfs_idx {
+            if foff < ramfs_size {
+                let n = core::cmp::min(4096, ramfs_size - foff);
+                // SAFETY: pa 是新分配/已映射的用户页（内核恒等映射可写）。
+                let dst = unsafe { core::slice::from_raw_parts_mut(pa as *mut u8, 4096) };
+                let _ = crate::ramfs::read(i, foff as u32, &mut dst[..n]);
+            }
+        } else if let Some(f) = file {
             if foff < f.data.len() {
                 let n = core::cmp::min(4096, f.data.len() - foff);
                 // SAFETY: pa 是新分配/已映射的用户页（内核恒等映射可写）。

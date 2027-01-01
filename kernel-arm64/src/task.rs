@@ -399,6 +399,37 @@ fn linux_write_u64(l0: usize, va: usize, v: u64) {
 /// `argc/argv/envp/auxv` 初始栈，返回任务槽位号。
 /// 在给定的 Linux 地址空间 `l0` 里装好一个 ELF（含 PT_INTERP 解释器）、映射用户栈、
 /// 布置 `argc/argv/envp/auxv`。返回 (入口地址, 初始 sp)。失败返回 None。
+/// G23：从 ramfs 读一个文件的全部内容到静态缓冲（execve 用）。
+/// 只支持普通文件；超过缓冲大小返回 None。
+const EXEC_BUF_SIZE: usize = 1024 * 1024;
+#[repr(align(16))]
+struct ExecBuf([u8; EXEC_BUF_SIZE]);
+struct ExecBufCell(UnsafeCell<ExecBuf>);
+// SAFETY: 单核；只在 execve 路径里用。
+unsafe impl Sync for ExecBufCell {}
+static EXEC_BUF: ExecBufCell = ExecBufCell(UnsafeCell::new(ExecBuf([0; EXEC_BUF_SIZE])));
+
+/// 取一个可执行文件的内容：先查只读内嵌表，再查可写 ramfs（apk 装进去的）。
+fn program_bytes(path: &[u8]) -> Option<&'static [u8]> {
+    if let Some(f) = crate::fs::lookup(path) {
+        return Some(f.data);
+    }
+    // ramfs：规范化路径后按条目读
+    let mut norm = [0u8; crate::ramfs::PATH_MAX];
+    let n = crate::ramfs::normalize(path, &mut norm)?;
+    let idx = crate::ramfs::find(&norm[..n])?;
+    let (kind, size, _mode) = crate::ramfs::stat(idx)?;
+    if kind != crate::ramfs::Kind::File || size as usize > EXEC_BUF_SIZE {
+        return None;
+    }
+    let buf = unsafe { &mut (*EXEC_BUF.0.get()).0 };
+    let got = crate::ramfs::read(idx, 0, &mut buf[..size as usize]);
+    if got != size as usize {
+        return None;
+    }
+    Some(&buf[..got])
+}
+
 /// `create_linux_task` 与 `execve` 共用。
 pub fn linux_build_image(
     l0: usize,
@@ -418,8 +449,9 @@ pub fn linux_build_image(
     // G11：动态链接 —— 有 PT_INTERP 就把解释器（ld-musl）也装进地址空间。
     let mut interp: Option<crate::elf::LinuxElfInfo> = None;
     if let Some(p) = crate::elf::interp_path(elf) {
-        let data = match crate::fs::lookup(p) {
-            Some(f) => f.data,
+        // G23：解释器也支持从 ramfs 读（主 ELF 已经加载完，复用缓冲是安全的）
+        let data = match program_bytes(p) {
+            Some(d) => d,
             None => {
                 console::write_bytes(b"task: PT_INTERP not found in fs: ");
                 console::write_line(core::str::from_utf8(p).unwrap_or("?"));
@@ -1067,12 +1099,13 @@ pub fn exec_linux(
     envp: &[&[u8]],
 ) -> i64 {
     let cur = CURRENT.load(Ordering::Relaxed);
-    let f = match crate::fs::lookup(path) {
-        Some(f) => f,
+    // G23：execve 支持 ramfs 里的可执行文件（apk 装的程序）以及只读内嵌表里的
+    let f = match program_bytes(path) {
+        Some(d) => d,
         None => return -2, // ENOENT
     };
     let new_l0 = pagetable::new_linux_address_space();
-    let (entry, sp) = match linux_build_image(new_l0, f.data, argv, envp) {
+    let (entry, sp) = match linux_build_image(new_l0, f, argv, envp) {
         Some(v) => v,
         None => return -8, // ENOEXEC
     };

@@ -31,12 +31,18 @@ say "--- 启动 shell 版内核（-kernel target/plainkernel-shell.elf）---"
     printf 'ls /\n'
     sleep 2
     printf 'apk add zlib\n'
-    sleep 60
+    sleep 45
     printf 'ls /usr/lib\n'
+    sleep 2
+    printf 'apk add which\n'
+    sleep 30
+    printf '/usr/bin/which ls\n'
     sleep 3
+    printf 'echo WHICH-DONE\n'
+    sleep 1
     printf 'exit\n'
     sleep 3
-) | timeout 180 qemu-system-aarch64 \
+) | timeout 260 qemu-system-aarch64 \
     -machine virt \
     -cpu cortex-a72 \
     -m 128M \
@@ -53,7 +59,7 @@ say "QEMU 退出码: $rc"
 
 fail=0
 say "--- shell 标记 ---"
-for mark in "PlainOS v0.01 (aarch64) - plainkernel" "SHELL-READY" "Installing musl" "Installing zlib" "OK: 836 KiB in 2 packages" "libz.so.1.4" "shell: exit, saving state"; do
+for mark in "PlainOS v0.01 (aarch64) - plainkernel" "SHELL-READY" "Installing musl" "Installing zlib" "OK: 836 KiB in 2 packages" "libz.so.1.4" "Installing which" "WHICH-DONE" "shell: exit, saving state"; do
     if grep -qF "$mark" "$LOG"; then
         say "  [OK] $mark"
     else
